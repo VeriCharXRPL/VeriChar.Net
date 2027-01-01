@@ -280,6 +280,9 @@ test('every Companion and VeriPro sign-out, expiry, and role-switch path clears 
       setRole() {}, setRoute() {}, setMsg() {}, signInRevision: { current: 0 },
       clearAllXamanRequests: store.clearAllXamanRequests,
       setReadAgreement() {},
+      WALLET_PROOF_KEY: 'vc.veriproWalletProof',
+      setProvenWallet(next: unknown) { assert.equal(next, null); void store.deleteItem('vc.veriproWalletProof'); },
+      setRegisteredWithProof() {}, setAddress() {},
     };
     await evaluate(extract(file, name), context)(...args);
     await settle();

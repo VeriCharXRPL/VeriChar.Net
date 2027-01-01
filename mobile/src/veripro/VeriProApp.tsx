@@ -6,7 +6,7 @@
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -29,14 +29,17 @@ import { XamanSheet } from '../sheets/XamanSheet.tsx';
 import { clearAllXamanRequests, clearXamanPending, deleteItem, loadItem, loadPendingWalletReverifications, loadPendingContactReverification, savePendingContactReverification, clearPendingContactReverification, migrateXamanPending, loadOtherXamanCheckLater, loadXamanCheckLater, onXamanCheckLaterReset, saveItem, saveXamanCheckLater } from '../storage/sessionStore.ts';
 import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
-import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
+import { Body, Button, Check, Field, FOOTER_LINE, Note, Title, Workspace } from '../ui/kit.tsx';
+import { Sidebar } from '../ui/Sidebar.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
+import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 import { entryTheme, theme } from '../ui/theme.ts';
 import { AppLockedContext, LockScreen } from '../screens/LockScreen.tsx';
 import { createAppLock, renderLockGate } from '../auth/appLock.ts';
 import { subscribeCredentialPrompt } from '../auth/credentialOperation.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { lockVault } from '../crypto/vault.ts';
+import { deviceKey } from '../crypto/deviceKeyStore.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
 import { sessions } from '../state/sessions.ts';
 import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
@@ -77,15 +80,73 @@ function sayPro(e: unknown): string {
   return gateCopy(code) ?? VERIPRO_COPY[code] ?? 'Something went wrong. Nothing was sent. Try again.';
 }
 
-function Chips({ options, value, onChange, labelOf }: { options: readonly string[]; value: string; onChange: (v: string) => void; labelOf: (v: string) => string }) {
+function veriproXamanCopy(o: Outcome): string {
+  if (o.state === 'error' && o.code && VERIPRO_COPY[o.code]) return VERIPRO_COPY[o.code]!;
+  return outcomeCopy(o);
+}
+
+function VeriProLockup({ centered }: { centered?: boolean }) {
   return (
-    <View style={st.chips}>
-      {options.map((o) => (
-        <Pressable key={o} onPress={() => onChange(o)} accessibilityRole="button" accessibilityState={{ selected: value === o }} accessibilityLabel={labelOf(o)}
-          style={[st.chip, value === o && st.chipOn]}>
-          <Text style={[st.chipText, value === o && st.chipTextOn]}>{labelOf(o)}</Text>
-        </Pressable>
-      ))}
+    <View style={[st.lockup, centered && st.lockupCentered]} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
+      <Image source={logo} style={st.lockupLogo} resizeMode="contain" />
+      <View style={st.brandWrap}>
+        <Text style={st.lockupName}>VeriPro</Text>
+        <Text style={st.lockupSub}>Job Connector</Text>
+      </View>
+    </View>
+  );
+}
+
+function Chips({ options, value, onChange, labelOf }: { options: readonly string[]; value: string; onChange: (v: string) => void; labelOf: (v: string) => string }) {
+  const [viewport, setViewport] = useState(0);
+  const [content, setContent] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const overflow = viewport > 0 && content > viewport + 2;
+  const max = Math.max(0, content - viewport);
+  const progress = max > 0 ? Math.max(0, Math.min(1, offset / max)) : 0;
+  const thumb = content > 0 ? Math.min(1, viewport / content) : 1;
+  return (
+    <View style={st.chipsBar}>
+      <ScrollView
+        horizontal
+        style={st.chipsScroll}
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={st.chips}
+        keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={16}
+        snapToOffsets={[...options.map((o) => layouts[o]?.x).filter((x): x is number => x !== undefined && x < max), max]}
+        onLayout={(e) => setViewport(e.nativeEvent.layout.width)}
+        onContentSizeChange={(w) => setContent(w)}
+        onScroll={(e) => setOffset(e.nativeEvent.contentOffset.x)}
+      >
+        {options.map((o) => {
+          const on = value === o;
+          const l = layouts[o];
+          const partial = overflow && l && l.width <= viewport && (l.x < offset - 1 || l.x + l.width > offset + viewport + 1);
+          return (
+            <Pressable
+              key={o}
+              onPress={() => onChange(o)}
+              onLayout={(e) => {
+                const { x, width } = e.nativeEvent.layout;
+                setLayouts((prev) => prev[o]?.x === x && prev[o]?.width === width ? prev : { ...prev, [o]: { x, width } });
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={labelOf(o)}
+              style={({ pressed }) => [st.chip, on && st.chipOn, pressed && st.pressed, partial && st.chipPartial]}
+            >
+              <Text style={[st.chipText, on && st.chipTextOn]} numberOfLines={1}>{labelOf(o)}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      {overflow ? (
+        <View testID="chips-scroll-indicator" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={st.chipsTrack}>
+          <View style={[st.chipsThumb, { width: Math.max(24, (viewport - 16) * thumb), marginLeft: progress * ((viewport - 16) - Math.max(24, (viewport - 16) * thumb)) }]} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -96,6 +157,7 @@ export function VeriProApp() {
   const [gate, setGate] = useState<'checking' | 'open' | 'closed'>('checking');
   const [gateText, setGateText] = useState('VeriPro is in development. The Testnet pilot is closed right now.');
   const [tab, setTab] = useState<Tab>('jobs');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [session, setSession] = useState<SavedSession | null>(null);
   const [proofJob, setProofJob] = useState<string | null>(null);
   const [proofSignIn, setProofSignIn] = useState(0);
@@ -104,6 +166,7 @@ export function VeriProApp() {
     config, fetchImpl,
     getSessionToken: () => session?.token ?? null,
     getAccountToken: () => sessions.account()?.token ?? null,
+    signDeviceProof: deviceKey.signProof,
   }), [session]);
   // Shared VeriChar account sign-in (passcode + 2-step) and step-up, as the vendor role: the proof route
   // checks a fresh vendor account session bound to the job's destination (the accepted pro's Xaman account).
@@ -261,6 +324,7 @@ export function VeriProApp() {
   const endLockedSession = async (expired: boolean) => {
     lockVault();
     await sessions.clear(expired ? { keepXaman: true } : undefined);
+    await deleteItem(WALLET_PROOF_KEY);
     await deleteItem('vc.portalSession');
     portalSession.current = null;
     setSession(null);
@@ -335,13 +399,9 @@ export function VeriProApp() {
     {renderLockGate(appLock, 'veripro', () => (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <View style={st.header}>
-        <View style={st.brandWrap} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
-          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
-          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
-        </View>
-        <TestnetBanner />
-      </View>
+      <Workspace entry scroll={false} brandName="VeriPro" subtitle="Job Connector" onMenu={() => setMenuOpen(true)}
+        footer={tab === 'account' && !signedIn ? <Body muted>{FOOTER_LINE}</Body> : undefined}>
+      <VeriProLockup centered={tab === 'account' && !signedIn} />
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab key={session?.memberId ?? 'public'} api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
@@ -351,13 +411,31 @@ export function VeriProApp() {
           <AccountTab api={api} accountApi={accountApi} session={session} onSession={saveSession} active={tab === 'account'} onPayoutSaved={() => setTab('jobs')} />
         </View>
       </View>
-      <View style={st.tabs} accessibilityRole="tablist">
-        {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
-          <Pressable key={id} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label} style={[st.tab, tab === id && st.tabOn]}>
-            <Text style={[st.tabText, tab === id && st.tabTextOn]}>{label}</Text>
-          </Pressable>
-        ))}
-      </View>
+      </Workspace>
+      <Sidebar
+        open={menuOpen && !locked}
+        onClose={() => setMenuOpen(false)}
+        signedIn={signedIn}
+        contact={null}
+        accountId={null}
+        role="vendor"
+        signingAddress={null}
+        onSelectRole={() => undefined}
+        onOpenWorkspace={() => undefined}
+        onOpenSignIn={() => undefined}
+        onOpenSettings={() => undefined}
+        onOpenSigning={() => undefined}
+        onOpenNeeds={() => undefined}
+        onOpenEarnings={() => undefined}
+        onOpenRecords={() => undefined}
+        onOpenGifts={() => undefined}
+        onSignOut={() => undefined}
+        brandName="VeriPro"
+        brandSubtitle="Job Connector"
+        links={([
+          ['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in'],
+        ] as const).map(([id, label]) => ({ label, current: tab === id, onPress: () => setTab(id) }))}
+      />
     </SafeAreaView>
     ))}
     </View>
@@ -375,15 +453,10 @@ function Shell({ children, footer }: { children: ReactNode; footer?: ReactNode }
   return (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <View style={st.header}>
-        <View style={st.brandWrap}>
-          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
-          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
-        </View>
-        <TestnetBanner />
-      </View>
+      <Workspace entry brandName="VeriPro" subtitle="Job Connector">
       <ScrollView contentContainerStyle={st.center}>{children}</ScrollView>
       {footer ? <View style={st.footer}>{footer}</View> : null}
+      </Workspace>
     </SafeAreaView>
   );
 }
@@ -488,11 +561,13 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       {jobs.some((job) => !job.preview && session?.memberId && (job.posterMemberId === session.memberId || job.acceptedProId === session.memberId))
         ? <PrivateScreen name="veripro-accepted-jobs" /> : null}
-      <Title>Open jobs</Title>
+      <View style={st.titleRow}>
+        <View style={st.titleFlex}><Title>Open jobs</Title></View>
+        <View style={st.refreshWrap}><Button label="Refresh" kind="ghost" onPress={() => { void load(); }} /></View>
+      </View>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
-      <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
-      <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
+      {session?.memberId && canAcceptJobs(session.memberRole) ? null : <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body>
         : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
@@ -502,18 +577,23 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
         const preview = job.preview || (!ownPoster && !ownClaim);
         return (
           <View key={job.needId} style={st.card}>
-            <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
-            {preview ? <>
-              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
-              <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
-            </> : <>
-              <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
+            {preview ? (
+              <View style={st.cardHead}>
+                <View style={st.cardHeadText}>
+                  <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+                  <Text style={st.cardMeta}>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
+              </View>
+            ) : <>
+              <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+              <Text style={st.cardMeta}>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Text>
               <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
               <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
               <Body>{job.scopeSummary}</Body>
-              <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
+              <Text style={st.cardMeta}>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Text>
             </>}
-            <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
+            {session?.memberId ? <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} /> : null}
             {!preview ? <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} /> : null}
           </View>
         );
@@ -580,7 +660,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
   );
 }
 
-function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
+function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string | null) => void; signInRequest?: number }) {
   usePrivateScreen('veripro-proof');
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [memberStatusMessage, setMemberStatusMessage] = useState('');
@@ -843,7 +923,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       {gate === 'signin' ? (
         <View style={st.card}>
           <Body>Sending a proof needs your VeriChar sign-in with a passcode and 2-step check. Your photo stays on this phone only as its fingerprint.</Body>
-          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} />
+          <AccountSignIn api={accountApi} role="vendor" onAccount={onAccount} onReady={() => { setGate('none'); setMsg({ kind: 'ok', text: 'Signed in. Tap Send proof again.' }); }} onSessionExpired={() => { void sessions.clearAccount().catch(() => undefined); onAccount(null); }} />
           <Button label="Not now" kind="ghost" onPress={() => setGate('none')} />
         </View>
       ) : null}
@@ -864,12 +944,54 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   );
 }
 
+const WALLET_PROOF_KEY = 'vc.veriproWalletProof';
+
 function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void>; active?: boolean; onPayoutSaved?: () => void }) {
   const [role, setRole] = useState<MemberRole>('professional');
   const [org, setOrg] = useState('');
   const [trade, setTrade] = useState<string>('electrical');
   const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
+  const [provenWallet, setProvenWalletState] = useState<{ address: string; walletProofToken: string; expiresAt: string } | null>(null);
+  const [registeredWithProof, setRegisteredWithProof] = useState(false);
+  const walletProofChanged = useRef(false);
+  // The proven-wallet registration survives an app restart (SecureStore only) until it expires or is used.
+  const setProvenWallet = (next: { address: string; walletProofToken: string; expiresAt: string } | null) => {
+    walletProofChanged.current = true;
+    setProvenWalletState(next);
+    if (next) void saveItem(WALLET_PROOF_KEY, JSON.stringify(next)).catch(() => undefined);
+    else void deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
+  };
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const raw = await loadItem(WALLET_PROOF_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw) as { address?: unknown; walletProofToken?: unknown; expiresAt?: unknown };
+        const valid = typeof saved?.address === 'string' && typeof saved?.walletProofToken === 'string'
+          && typeof saved?.expiresAt === 'string' && Date.parse(saved.expiresAt) > Date.now();
+        if (!valid) { await deleteItem(WALLET_PROOF_KEY).catch(() => undefined); return; }
+        if (alive && !walletProofChanged.current && !currentSession.current) {
+          setProvenWalletState({ address: saved.address as string, walletProofToken: saved.walletProofToken as string, expiresAt: saved.expiresAt as string });
+          setAddress(saved.address as string);
+        }
+      } catch {
+        await deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
+      }
+    })();
+    return () => { alive = false; };
+    // Runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!provenWallet) return;
+    const left = Date.parse(provenWallet.expiresAt) - Date.now();
+    if (!(left > 0)) { setProvenWallet(null); return; }
+    const timer = setTimeout(() => setProvenWallet(null), Math.min(left, 2_147_000_000));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provenWallet]);
   const [source, setSource] = useState<string>('state_contractor_license');
   const [recordId, setRecordId] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -878,6 +1000,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   const [emailCode, setEmailCode] = useState('');
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
+  const [regMsg, setRegMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<{ signUrl: string; expiresAt: string } | null>(null);
   const [sheetStatus, setSheetStatus] = useState<string | null>(null);
@@ -941,27 +1064,45 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   const onXamanOutcome = useCallback(async (o: Outcome) => {
     if (o.state === 'none' || o.state === 'foreign_link') return;
-    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up') {
-      let remaining: PendingRequest | null = null;
+    let remaining: PendingRequest | null = null;
+    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up' || (o.state === 'error' && !o.cleared)) {
       try { remaining = await xamanSession.load(); } catch { remaining = null; }
-      if (!remaining) return;
+      if (!remaining && (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up')) return;
     }
-    if (o.state === 'pending' || o.state === 'busy') { setSheetStatus(outcomeCopy(o)); return; }
+    if (o.state === 'pending' || o.state === 'busy') {
+      if (remaining?.signUrl) setSheet((cur) => cur ?? { signUrl: remaining!.signUrl!, expiresAt: remaining!.expiresAt });
+      setSheetStatus(veriproXamanCopy(o));
+      return;
+    }
     if (o.state === 'done') {
-      const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
+      const r = o.result as {
+        session?: { token: string; expiresAt: string; address: string };
+        member?: VeriProMember;
+        needsRegistration?: boolean;
+        registration?: { xrplAddress: string; walletProofToken: string; expiresAt: string };
+      };
       setSheet(null); setSheetStatus(null);
+      if (r?.needsRegistration && r.registration?.xrplAddress && r.registration?.walletProofToken) {
+        setProvenWallet({ address: r.registration.xrplAddress, walletProofToken: r.registration.walletProofToken, expiresAt: r.registration.expiresAt });
+        setAddress(r.registration.xrplAddress);
+        setMsg(null);
+        setRegMsg(null);
+        return;
+      }
       if (!r?.session || !r?.member) { setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' }); return; }
+      setProvenWallet(null);
       await onSession({ token: r.session.token, expiresAt: r.session.expiresAt, address: r.session.address, memberId: r.member.id, memberRole: r.member.memberRole, organizationName: r.member.organizationName });
       setProfile(r.member);
       setMsg({ kind: 'ok', text: 'Signed in.' });
       return;
     }
-    if (o.state === 'error' && !o.cleared && (await xamanSession.load())) {
-      setSheetStatus(outcomeCopy(o));
+    if (o.state === 'error' && !o.cleared && remaining) {
+      if (remaining.signUrl) setSheet((cur) => cur ?? { signUrl: remaining.signUrl!, expiresAt: remaining.expiresAt });
+      setSheetStatus(veriproXamanCopy(o));
       return;
     }
     setSheet(null); setSheetStatus(null);
-    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
+    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: veriproXamanCopy(o) });
   }, [onSession, xamanSession]);
 
   const deliverXamanOutcome = useCallback(async (o: Outcome) => {
@@ -1011,8 +1152,14 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
         if (!reset) await xamanSession.acknowledgeDelivered(event.request.requestId);
         return;
       }
-      const r = event.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
-      if (!r?.session || !r?.member) {
+      const r = event.result as {
+        session?: { token: string; expiresAt: string; address: string };
+        member?: VeriProMember;
+        needsRegistration?: boolean;
+        registration?: { xrplAddress: string; walletProofToken: string; expiresAt: string };
+      };
+      const hasRegistration = Boolean(r?.needsRegistration && r.registration?.xrplAddress && r.registration?.walletProofToken);
+      if (!hasRegistration && (!r?.session || !r?.member)) {
         // The server issues a VeriPro session only once. After a relaunch without a session, return to sign-in.
         setSheet(null); setSheetStatus(null);
         setMsg({ kind: 'warn', text: 'Sign-in did not finish. Start again.' });
@@ -1034,24 +1181,31 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   }, [xamanSession]);
 
   const register = async () => {
-    const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
-    if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
-    setBusy(true); setMsg(null);
+    const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, walletProofToken: provenWallet?.walletProofToken, recordSource: source, recordId, sourceUrl, contactEmail: email });
+    if (!built.ok) return setRegMsg({ kind: 'err', text: built.problem });
+    setBusy(true); setRegMsg(null);
     try {
       const r = await api.register(built.body);
       setMemberId(r.member.id);
+      setRegisteredWithProof(!!provenWallet);
+      setProvenWallet(null);
       setShownCode(r.emailVerification.testChallengeToken ?? null);
-      setMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+      setRegMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === 'xaman_expired' || e.code === 'wallet_proof_failed' || e.code === 'device_proof_invalid' || e.code === 'device_proof_required')) {
+        setProvenWallet(null);
+      }
+      setRegMsg({ kind: 'err', text: sayPro(e) });
+    } finally { setBusy(false); }
   };
 
   const confirmEmail = async () => {
     if (!memberId) return;
-    setBusy(true); setMsg(null);
+    setBusy(true); setRegMsg(null);
     try {
       await api.verifyEmail(memberId, emailCode.trim());
-      setMsg({ kind: 'ok', text: 'Email confirmed. A reviewer checks your public record before you can sign in.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+      setRegMsg({ kind: 'ok', text: 'Email confirmed. A reviewer checks your public record before you can sign in.' });
+    } catch (e) { setRegMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
   };
 
   const signIn = async () => {
@@ -1080,6 +1234,9 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   const signOut = async () => {
     signInRevision.current++;
+    setProvenWallet(null);
+    setRegisteredWithProof(false);
+    setAddress('');
     const clearingXaman = clearAllXamanRequests();
     void clearingXaman.catch(() => undefined);
     try { if (session) await api.logout(); } catch { /* local sign-out still clears this phone */ }
@@ -1088,7 +1245,11 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     await clearingXaman.catch(() => undefined);
     await sessions.clearAccount();
     await clearAllXamanRequests();
-    await onSession(null);
+    try {
+      await deleteItem(WALLET_PROOF_KEY).catch(() => deleteItem(WALLET_PROOF_KEY));
+    } finally {
+      await onSession(null);
+    }
     setProfile(null);
     setReadAgreement(false);
     setMsg({ kind: 'ok', text: 'Signed out.' });
@@ -1113,12 +1274,47 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     );
   }
 
-  return (
-    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
-      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
+  const registerSection = (
+    <>
+      <Title>Register</Title>
+      {provenWallet ? <Body muted>New members register with a public record and an email first.</Body> : null}
+      <Text style={st.label}>I am a</Text>
+      <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
+      <Field label="Name" value={org} onChangeText={setOrg} />
+      <Text style={st.label}>Trade</Text>
+      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
+      <Field label="State or area" value={area} onChangeText={setArea} />
+      <Field label="Your Xaman address" value={provenWallet ? provenWallet.address : address} onChangeText={provenWallet ? undefined : setAddress} editable={!provenWallet} autoCapitalize="none" autoCorrect={false} placeholder="Starts with r" />
+      <Text style={st.label}>Public record</Text>
+      <Chips options={PUBLIC_RECORD_SOURCES} value={source} onChange={setSource} labelOf={(v) => RECORD_LABEL[v] ?? v} />
+      <Field label="Public record number" value={recordId} onChangeText={setRecordId} />
+      <Field label="Public record link (https, optional)" value={sourceUrl} onChangeText={setSourceUrl} autoCapitalize="none" />
+      <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
+      <Button label="Register" onPress={() => { void register(); }} busy={busy} />
+      {memberId ? (
+        <>
+          {shownCode ? <Body muted>{'Email code for this Testnet pilot: ' + shownCode}</Body> : <Body muted>Enter the code sent to your email.</Body>}
+          <Field label="Email code" value={emailCode} onChangeText={setEmailCode} autoCapitalize="none" />
+          <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
+        </>
+      ) : null}
+      {regMsg ? <Note kind={regMsg.kind}>{regMsg.text}</Note> : null}
+    </>
+  );
+
+  const signInSection = (
+    <>
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+    </>
+  );
+
+  return (
+    <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
+      {provenWallet || registeredWithProof ? registerSection : signInSection}
       <XamanSheet
         visible={!!sheet}
         purpose="Approve the sign-in in Xaman, then come back here."
@@ -1151,57 +1347,57 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
         }}
       />
 
-      <Title>Register</Title>
-      <Text style={st.label}>I am a</Text>
-      <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
-      <Field label="Name" value={org} onChangeText={setOrg} />
-      <Text style={st.label}>Trade</Text>
-      <Chips options={TRADE_CATEGORIES} value={trade} onChange={setTrade} labelOf={(v) => TRADE_LABEL[v] ?? v} />
-      <Field label="State or area" value={area} onChangeText={setArea} />
-      <Field label="Your Xaman address" value={address} onChangeText={setAddress} autoCapitalize="none" autoCorrect={false} placeholder="Starts with r" />
-      <Text style={st.label}>Public record</Text>
-      <Chips options={PUBLIC_RECORD_SOURCES} value={source} onChange={setSource} labelOf={(v) => RECORD_LABEL[v] ?? v} />
-      <Field label="Public record number" value={recordId} onChangeText={setRecordId} />
-      <Field label="Public record link (https, optional)" value={sourceUrl} onChangeText={setSourceUrl} autoCapitalize="none" />
-      <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
-      <Button label="Register" onPress={() => { void register(); }} busy={busy} />
-      {memberId ? (
-        <>
-          {shownCode ? <Body muted>{'Email code for this Testnet pilot: ' + shownCode}</Body> : <Body muted>Enter the code sent to your email.</Body>}
-          <Field label="Email code" value={emailCode} onChangeText={setEmailCode} autoCapitalize="none" />
-          <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
-        </>
-      ) : null}
-      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+      <View style={st.divider} />
+      {provenWallet || registeredWithProof ? signInSection : registerSection}
     </ScrollView>
   );
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: theme.bg },
+  root: { flex: 1, backgroundColor: entryTheme.bg },
   lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
-  brandWrap: { flex: 1, minWidth: 0, paddingRight: 4 },
-  brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, lineHeight: 24, includeFontPadding: false, paddingRight: 4 },
-  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 12, lineHeight: 16, letterSpacing: 0.6, includeFontPadding: false, paddingRight: 4 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
+  logo: { width: 26, height: 26, flexShrink: 0 },
+  brandWrap: { flex: 1, minWidth: 0 },
+  brandName: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 19, lineHeight: 22, letterSpacing: -0.2, includeFontPadding: false },
+  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 11, lineHeight: 14, letterSpacing: 1.1, textTransform: 'uppercase', includeFontPadding: false },
   body: { flex: 1 },
   center: { padding: theme.space.side, gap: 12, alignItems: 'stretch' },
-  pad: { padding: theme.space.side, gap: 10, paddingBottom: 28 },
+  pad: { paddingHorizontal: theme.space.side, paddingTop: 14, paddingBottom: 28, gap: 10 },
   footer: { padding: theme.space.side },
-  tabs: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2 },
-  tab: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', maxWidth: '100%', minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  tabOn: { borderTopWidth: 2, borderTopColor: theme.champ },
-  tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 14 },
-  tabTextOn: { color: theme.ink },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: theme.minTarget, paddingHorizontal: 12, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center' },
-  chipOn: { backgroundColor: theme.panel2, borderColor: theme.champ },
-  chipText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 14 },
-  chipTextOn: { color: theme.ink },
-  card: { borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, borderRadius: theme.radius.card, padding: 12, gap: 8 },
-  cardOn: { borderColor: theme.champ },
-  cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17 },
-  amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 20 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  titleFlex: { flex: 1, minWidth: 0 },
+  refreshWrap: { flexShrink: 0 },
+  divider: { height: 1, backgroundColor: theme.line, marginVertical: 6 },
+  tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: theme.line2, backgroundColor: theme.bg2 },
+  tab: { flex: 1, minHeight: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderTopWidth: 2, borderTopColor: 'transparent' },
+  tabOn: { borderTopColor: theme.champ },
+  tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 13.5 },
+  tabTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
+  chipsBar: { alignSelf: 'stretch', borderRadius: theme.radius.card, backgroundColor: entryTheme.bg2, padding: 4, overflow: 'hidden' },
+  chipPartial: { opacity: 0 },
+  chipsScroll: { flexGrow: 0, flexShrink: 0 },
+  chipsTrack: { height: 3, marginHorizontal: 8, marginTop: 4, marginBottom: 3, borderRadius: 2, backgroundColor: entryTheme.line2, overflow: 'hidden' },
+  chipsThumb: { height: 3, borderRadius: 2, backgroundColor: entryTheme.muted },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 8 },
+  chip: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.field, borderWidth: 0, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  chipOn: { backgroundColor: 'rgba(159,180,211,.18)' },
+  chipText: { color: entryTheme.muted, fontFamily: theme.font.medium, fontSize: 15 },
+  chipTextOn: { color: entryTheme.green, fontFamily: theme.font.semibold },
+  pressed: { opacity: 0.78 },
+  card: { borderBottomWidth: 1, borderColor: theme.line2, backgroundColor: 'transparent', paddingVertical: 16, gap: 8, alignItems: 'stretch', alignSelf: 'stretch' },
+  cardOn: { backgroundColor: 'rgba(25,195,125,.08)' },
+  cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  cardHeadText: { flex: 1, minWidth: 0, gap: 3 },
+  cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 21 },
+  cardMeta: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13.5, lineHeight: 18 },
+  amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 22, flexShrink: 0 },
   reveal: { color: theme.cy, fontFamily: theme.font.medium, fontSize: 14 },
   label: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
+  lockup: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 4, paddingBottom: 4 },
+  lockupCentered: { flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 6, paddingTop: 18, paddingBottom: 8 },
+  lockupLogo: { width: 44, height: 38, flexShrink: 0 },
+  lockupName: { color: entryTheme.ink, fontFamily: theme.font.heading, fontSize: 28, lineHeight: 32, letterSpacing: 0.2 },
+  lockupSub: { color: entryTheme.green, fontFamily: theme.font.semibold, fontSize: 12, lineHeight: 16, letterSpacing: 1.6, textTransform: 'uppercase' },
 });
