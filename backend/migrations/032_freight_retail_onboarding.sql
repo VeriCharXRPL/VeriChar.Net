@@ -27,6 +27,7 @@
 -- funds. VeriChar holds no funds and charges no fee.
 
 -- 1. Carrier codes.
+-- Select the target constraints before reading their definitions: other schemas may be dropped concurrently.
 DO $$
 DECLARE
   t TEXT;
@@ -34,9 +35,11 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY['delivery_shipping_tracking', 'charity_delivery_notifications'] LOOP
     IF NOT EXISTS (
-      SELECT 1 FROM pg_constraint
-      WHERE conrelid = t::regclass AND conname = t || '_carrier_check'
-        AND pg_get_constraintdef(oid) LIKE '%ltl_freight%'
+      WITH current_constraint AS MATERIALIZED (
+        SELECT oid FROM pg_constraint
+        WHERE conrelid = t::regclass AND conname = t || '_carrier_check'
+      )
+      SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%ltl_freight%'
     ) THEN
       EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t, t || '_carrier_check');
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%s)', t, t || '_carrier_check', allowed);
@@ -49,10 +52,12 @@ $$;
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'delivery_shipping_tracking'::regclass
-      AND conname = 'delivery_shipping_tracking_tracking_number_check'
-      AND pg_get_constraintdef(oid) LIKE '%{6,34}%'
+    WITH current_constraint AS MATERIALIZED (
+      SELECT oid FROM pg_constraint
+      WHERE conrelid = 'delivery_shipping_tracking'::regclass
+        AND conname = 'delivery_shipping_tracking_tracking_number_check'
+    )
+    SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%{6,34}%'
   ) THEN
     ALTER TABLE delivery_shipping_tracking DROP CONSTRAINT IF EXISTS delivery_shipping_tracking_tracking_number_check;
     ALTER TABLE delivery_shipping_tracking ADD CONSTRAINT delivery_shipping_tracking_tracking_number_check
@@ -60,10 +65,12 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'delivery_shipping_tracking'::regclass
-      AND conname = 'delivery_shipping_tracking_encrypted_shape'
-      AND pg_get_constraintdef(oid) LIKE '%octet_length(tracking_ciphertext) >= 6%'
+    WITH current_constraint AS MATERIALIZED (
+      SELECT oid FROM pg_constraint
+      WHERE conrelid = 'delivery_shipping_tracking'::regclass
+        AND conname = 'delivery_shipping_tracking_encrypted_shape'
+    )
+    SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%octet_length(tracking_ciphertext) >= 6%'
   ) THEN
     ALTER TABLE delivery_shipping_tracking DROP CONSTRAINT IF EXISTS delivery_shipping_tracking_encrypted_shape;
     ALTER TABLE delivery_shipping_tracking ADD CONSTRAINT delivery_shipping_tracking_encrypted_shape CHECK (
