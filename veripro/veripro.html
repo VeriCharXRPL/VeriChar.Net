@@ -1132,6 +1132,23 @@ textarea{min-height:74px;resize:vertical}
     });
   }
 
+
+  function syncTradeFilter() {
+    var sel = $('qTrade');
+    if (!sel) return;
+    var pro = state.sessionToken && state.member && ['professional', 'tradesperson', 'supplier'].indexOf(state.member.memberRole) >= 0;
+    var own = pro ? state.member.tradeCategory : '';
+    var options = Array.from(sel.options || sel.children || []);
+    options.forEach(function (opt) {
+      var hide = Boolean(pro && opt.value !== own);
+      opt.hidden = hide;
+      opt.disabled = hide;
+    });
+    if (pro && own) sel.value = own;
+    var field = sel.parentElement;
+    if (field) field.hidden = Boolean(pro);
+  }
+
   async function loadJobs(preserveMessage) {
     var loadId = ++jobsLoadId;
     var messageVersion = acceptMessageVersion;
@@ -1142,6 +1159,7 @@ textarea{min-height:74px;resize:vertical}
       ? { text: jobsMsg.textContent, className: jobsMsg.className } : null;
     var params = new URLSearchParams();
     var q = ($('qSearch').value || '').trim();
+    syncTradeFilter();
     var tr = $('qTrade').value;
     var st = $('qStatus').value;
     var wg = $('qWing').value;
@@ -1271,7 +1289,7 @@ textarea{min-height:74px;resize:vertical}
           right.appendChild(renew);
         }
 
-        if (j.status === 'open') {
+        if (j.status === 'open' && state.sessionToken) {
           var pickWrap = document.createElement('label');
           pickWrap.style.display = 'inline-flex';
           pickWrap.style.alignItems = 'center';

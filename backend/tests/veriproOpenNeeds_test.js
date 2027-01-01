@@ -548,21 +548,10 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
     sandbox.window.VeriCharSafeUrl = require('./helpers/safeUrl');
     vm.runInNewContext(scriptMatch[1], sandbox);
     await getEl('refreshJobs').dispatch('click');
-    const acceptBtns = getEl('jobList').findAll((el) => el.tagName === 'BUTTON' && el.textContent === 'Accept job');
-    assert.equal(acceptBtns.length, 2, 'veripro.html renders Accept job buttons for open charity needs');
-
-    // Unauthenticated click redirects cleanly to auth tab without sticking
-    await acceptBtns[0].dispatch('click');
-    assert.equal(acceptBtns[0].disabled, false);
-    assert.match(getEl('jobsMsg').textContent, /Sign in with Xaman/);
-
-    // Check multi-select checkboxes show Accept selected (2)
-    const picks = getEl('jobList').findAll((el) => el.tagName === 'INPUT' && el.className === 'vp-pick');
-    assert.equal(picks.length, 2);
-    picks[0].checked = true; await picks[0].dispatch('change');
-    picks[1].checked = true; await picks[1].dispatch('change');
-    assert.equal(getEl('acceptSelected').hidden, false);
-    assert.equal(getEl('acceptSelected').textContent, 'Accept selected (2)');
+    const signedOutAccept = getEl('jobList').findAll((el) => el.tagName === 'BUTTON' && el.textContent === 'Accept job');
+    assert.equal(signedOutAccept.length, 0, 'signed-out veripro.html must not show Accept job');
+    const signedOutPicks = getEl('jobList').findAll((el) => el.tagName === 'INPUT' && el.className === 'vp-pick');
+    assert.equal(signedOutPicks.length, 0, 'signed-out veripro.html must not offer job selection');
 
     // Sign in via Xaman fake (using vpXamanPoll button) so state.sessionToken is set, then test race, offline, 5xx, 401, and batch accept.
     fetchHandler = async (url) => {
@@ -572,7 +561,14 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
       return jsonRes(200, {});
     };
     await getEl('vpXamanStart').dispatch('click');
-    if (byId.has('vpXamanPoll')) await getEl('vpXamanPoll').dispatch('click');
+    await getEl('vpXamanCheck').dispatch('click');
+    await getEl('refreshJobs').dispatch('click');
+    const acceptBtns = getEl('jobList').findAll((el) => el.tagName === 'BUTTON' && el.textContent === 'Accept job');
+    assert.equal(acceptBtns.length, 2, 'signed-in veripro.html renders Accept job buttons for open charity needs');
+    const picks = getEl('jobList').findAll((el) => el.tagName === 'INPUT' && el.className === 'vp-pick');
+    assert.equal(picks.length, 2);
+    picks[0].checked = true; await picks[0].dispatch('change');
+    picks[1].checked = true; await picks[1].dispatch('change');
     // Test claim race (409 job_already_accepted) -> friendly message, button not stuck
     fetchHandler = async (url) => {
       if (url.endsWith('/accept')) return jsonRes(409, { error: 'job_already_accepted' });

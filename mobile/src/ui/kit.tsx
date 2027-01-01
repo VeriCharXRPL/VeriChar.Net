@@ -10,7 +10,7 @@ import { TestnetBanner } from './TestnetBanner.tsx';
 
 import { LOGO_HERO_SOURCE as heroLogo, LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 
-export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => void }) {
+export function Header({ subtitle, onMenu, brandName = 'VeriChar' }: { subtitle: string; onMenu?: () => void; brandName?: string }) {
   return (
     <View style={s.header}>
       <View style={s.left}>
@@ -27,10 +27,10 @@ export function Header({ subtitle, onMenu }: { subtitle: string; onMenu?: () => 
             <View style={s.menuLine} />
           </Pressable>
         ) : null}
-        <View style={s.brand} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
+        <View style={s.brand} accessible accessibilityRole="header" accessibilityLabel={brandName + ' ' + subtitle}>
           <Image source={logo} style={s.logo} resizeMode="contain" />
           <View style={s.brandText}>
-            <Text style={s.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriChar</Text>
+            <Text style={s.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>{brandName}</Text>
             <Text style={s.brandSmall} numberOfLines={2} maxFontSizeMultiplier={1.3}>{subtitle}</Text>
           </View>
         </View>
@@ -46,7 +46,7 @@ const EntryFooterContext = createContext(false);
 const HomeContext = createContext(false);
 export const MenuContext = createContext(false);
 
-function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; prominent: boolean }) {
+function EntryWorkspace({ subtitle, children, footer, onMenu, prominent, brandName = 'VeriChar', scroll = true }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; prominent: boolean; brandName?: string; scroll?: boolean }) {
   const { fontScale, height } = useWindowDimensions();
   const large = prominent && fontScale < 1.3 && height >= 700;
   return (
@@ -65,23 +65,25 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { sub
             <TestnetBanner quiet />
           </View>
         </View>
+        {scroll ? (
         <ScrollView style={s.scroll} contentContainerStyle={[e.scroll, e.scrollStart]} keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
           {/* Center the entry content only while it fits. If it is taller than the screen, keep the top
               (the logo) at the scroll origin so Android cannot clip it above an unreachable offset. */}
           <View style={[e.content, e.contentCenter]}>
-            <View style={[e.brand, !large && e.brandCompact]} accessible accessibilityRole="header" accessibilityLabel={'VeriChar ' + subtitle}>
+            <View style={[e.brand, !large && e.brandCompact]} accessible accessibilityRole="header" accessibilityLabel={brandName + ' ' + subtitle}>
               <View style={[e.logoBox, large ? e.logo : e.logoCompact]}>
                 <Image source={heroLogo} style={large ? e.logoImage : e.logoImageCompact} resizeMode="contain" />
               </View>
               <View style={[e.brandText, !large && e.brandTextCompact]}>
-                <Text style={[e.brandName, !large && e.brandNameCompact]}>VeriChar</Text>
+                <Text style={[e.brandName, !large && e.brandNameCompact]}>{brandName}</Text>
                 <Text style={[e.subtitle, !large && e.alignLeft]}>{subtitle}</Text>
               </View>
             </View>
             {children}
           </View>
         </ScrollView>
+        ) : <View style={s.scroll}>{children}</View>}
         {footer ? <View style={e.footer}><View style={e.footerInner}><EntryFooterContext.Provider value={true}>{footer}</EntryFooterContext.Provider></View></View> : null}
       </View>
     </EntryContext.Provider>
@@ -89,12 +91,12 @@ function EntryWorkspace({ subtitle, children, footer, onMenu, prominent }: { sub
 }
 
 /** One task per card. Content fits 360 x 640 cleanly and scrolls gracefully on smaller viewports or when keyboard opens. */
-export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, home = false, plain = false, scrollRef }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; home?: boolean; plain?: boolean; scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null> }) {
-  if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent}>{children}</EntryWorkspace>;
+export function Workspace({ subtitle, children, footer, onMenu, entry, prominent = true, home = false, plain = false, brandName, scroll = true, scrollRef }: { subtitle: string; children: ReactNode; footer?: ReactNode; onMenu?: () => void; entry?: boolean; prominent?: boolean; home?: boolean; plain?: boolean; brandName?: string; scroll?: boolean; scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null> }) {
+  if (entry) return <EntryWorkspace subtitle={subtitle} footer={footer} onMenu={onMenu} prominent={prominent} brandName={brandName} scroll={scroll}>{children}</EntryWorkspace>;
   return (
     <HomeContext.Provider value={home}>
       <View style={[s.root, home && h.root]}>
-        <Header subtitle={subtitle} onMenu={onMenu} />
+        <Header subtitle={subtitle} onMenu={onMenu} brandName={brandName} />
         <ScrollView
           ref={scrollRef}
           style={s.scroll}

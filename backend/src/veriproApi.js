@@ -28,6 +28,7 @@ const { portalCookieCsrfAllowed } = require('./charityPortal');
 const { presentBio, protectedApplication } = require('./charityBio');
 const { needArea } = require('./charityArea');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
+const { DPOP_HEADER, DPOP_NONCE_TTL_MS, DEFAULT_PUBLIC_API_ORIGIN, verifyDeviceProof } = require('./deviceProof');
 const { createSlidingWindow } = require('./securityHeaders');
 const { publicHttpsUrl } = require('./publicHttpsUrl');
 const {
@@ -48,6 +49,9 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/;
 const EMAIL_CHALLENGE_TTL_MS = 24 * 60 * 60 * 1000;
 const VERIPRO_XAMAN_SCOPE = 'veripro_member';
+const VERIPRO_WALLET_REG_SCOPE = 'veripro_wallet_registration';
+const WALLET_REG_PROOF_TTL_MS = 30 * 60 * 1000;
+const WALLET_PROOF_PREFIX = 'vpwp_';
 
 const MEMBER_ROLES = Object.freeze(['professional', 'tradesperson', 'supplier', 'client']);
 const PRO_ACCEPT_ROLES = Object.freeze(['professional', 'tradesperson', 'supplier']);
@@ -90,9 +94,9 @@ const ROUTES = {
 
 const REGISTER_REQUIRED = [
   'memberRole', 'organizationName', 'tradeCategory', 'jurisdiction',
-  'xrplAddress', 'publicRecord', 'contactEmail',
+  'publicRecord', 'contactEmail',
 ];
-const REGISTER_OPTIONAL = ['applicationId', 'challengeToken'];
+const REGISTER_OPTIONAL = ['xrplAddress', 'walletProofToken', 'applicationId', 'challengeToken'];
 const VERIFY_REQUIRED = ['decision'];
 const VERIFY_OPTIONAL = ['publicRecord', 'contactEmail', 'sanctionsScreening', 'reason'];
 const JOB_REQUIRED = [
@@ -245,6 +249,8 @@ function createVeriProRoutes({
   verifyChallenge = null,
   xamanClient = null,
   walletProofNonces = null,
+  deviceProofStore = null,
+  publicApiOrigin = null,
   controlledAddresses = new Set(),
   network = 'testnet',
   env = process.env,
@@ -826,7 +832,39 @@ function createVeriProRoutes({
     && walletProofNonces && portalStore && typeof portalStore.createXamanRequest === 'function'
   );
 
+  const deviceProofOrigin = publicApiOrigin || process.env.PUBLIC_API_ORIGIN || DEFAULT_PUBLIC_API_ORIGIN;
+
+  /**
+   * DPoP-style device proof (same verifier and replay store as the Companion account sessions).
+   * Returns { present, jkt } or null after answering with an error.
+   */
+  async function readDeviceProof(request, response, { required = false, expectedJkt = null } = {}) {
+    const raw = request && request.headers ? request.headers[DPOP_HEADER] : undefined;
+    if (!raw || typeof raw !== 'string') {
+      if (required) { err(response, 401, 'device_proof_required'); return null; }
+      return { present: false, jkt: null };
+    }
+    const nowMs = now();
+    const v = verifyDeviceProof(raw, { method: request.method, url: request.url, publicApiOrigin: deviceProofOrigin, nowMs, expectedJkt });
+    if (!v.ok) { err(response, 401, 'device_proof_invalid', { reason: v.reason }); return null; }
+    if (!deviceProofStore || typeof deviceProofStore.consumeDeviceProofNonce !== 'function') {
+      err(response, 503, 'device_proof_unavailable');
+      return null;
+    }
+    let fresh;
+    try {
+      fresh = await deviceProofStore.consumeDeviceProofNonce(v.jkt, v.jti, nowMs + DPOP_NONCE_TTL_MS, nowMs);
+    } catch {
+      err(response, 503, 'device_proof_unavailable');
+      return null;
+    }
+    if (!fresh) { err(response, 401, 'device_proof_replayed'); return null; }
+    return { present: true, jkt: v.jkt };
+  }
+
   async function handleXamanStart(request, response) {
+    const device = await readDeviceProof(request, response);
+    if (!device) return undefined;
     if (!xamanReady()) return err(response, 503, 'xaman_unavailable');
     if (!xamanStarts.hit('xaman', XAMAN_STARTS_PER_MINUTE).allowed) {
       response.setHeader('retry-after', '60');
@@ -853,7 +891,7 @@ function createVeriProRoutes({
         message,
         returnUrl: xamanReturnUrl(body, 'portal', requestId, 'https://verichar.net/veripro?xaman=' + requestId),
       });
-      const scope = encryptPrivateData({ scope: VERIPRO_XAMAN_SCOPE });
+      const scope = encryptPrivateData({ scope: VERIPRO_XAMAN_SCOPE, ...(device.jkt ? { jkt: device.jkt } : {}) });
       await portalStore.createXamanRequest({
         id: requestId,
         secretHash: sha256Hex(requestSecret),
@@ -900,13 +938,20 @@ function createVeriProRoutes({
     if (!allowed) {
       return err(response, 404, 'xaman_request_not_found');
     }
+    let boundJkt = null;
     try {
       const scope = decryptPrivateData({
         private_data: record.ein.data, private_nonce: record.ein.nonce, private_auth_tag: record.ein.authTag,
       });
       if (!scope || scope.scope !== VERIPRO_XAMAN_SCOPE) return err(response, 404, 'xaman_request_not_found');
+      boundJkt = typeof scope.jkt === 'string' && scope.jkt ? scope.jkt : null;
     } catch {
       return err(response, 404, 'xaman_request_not_found');
+    }
+    if (boundJkt) {
+      // Only the phone whose device key started this sign-in may finish it.
+      const device = await readDeviceProof(request, response, { required: true, expectedJkt: boundJkt });
+      if (!device) return undefined;
     }
     if (record.consumedAt) return err(response, 409, 'xaman_request_used', { outcome: record.outcome });
     const nowMs = now();
@@ -942,8 +987,45 @@ function createVeriProRoutes({
     const member = typeof veriproStore.getMemberByAddress === 'function'
       ? await veriproStore.getMemberByAddress(result.address) : null;
     if (!member) {
-      await portalStore.finishXamanRequest(record.id, 'not_linked', nowMs);
-      return err(response, 403, 'wallet_not_linked');
+      if (!(await portalStore.finishXamanRequest(record.id, 'not_linked', nowMs))) {
+        return err(response, 409, 'xaman_request_used');
+      }
+      let consumed;
+      try {
+        consumed = await walletProofNonces.consume({ nonce: record.nonce, challengeHash: record.messageHash, nowMs });
+      } catch {
+        return err(response, 503, 'wallet_proof_unavailable');
+      }
+      if (!consumed.ok) return err(response, 401, 'wallet_proof_failed', { reason: consumed.reason });
+      if (!boundJkt) {
+        clearXamanResumeCookie(request, response, 'veriproSignIn', requestId);
+        return err(response, 403, 'wallet_not_linked');
+      }
+      const regExpiresAt = new Date(nowMs + WALLET_REG_PROOF_TTL_MS).toISOString();
+      const sealed = encryptPrivateData({
+        scope: VERIPRO_WALLET_REG_SCOPE,
+        address: result.address,
+        network,
+        expiresAt: regExpiresAt,
+        jti: randomUUID(),
+        jkt: boundJkt,
+      });
+      const walletProofToken = WALLET_PROOF_PREFIX + Buffer.from(
+        JSON.stringify({
+          d: sealed.data.toString('base64url'),
+          n: sealed.nonce.toString('base64url'),
+          t: sealed.authTag.toString('base64url'),
+        }),
+        'utf8',
+      ).toString('base64url');
+      clearXamanResumeCookie(request, response, 'veriproSignIn', requestId);
+      return err(response, 403, 'wallet_not_linked', {
+        registration: {
+          xrplAddress: result.address,
+          walletProofToken,
+          expiresAt: regExpiresAt,
+        },
+      });
     }
     if (member.status !== 'verified') {
       await portalStore.finishXamanRequest(record.id, 'not_linked', nowMs);
@@ -1051,9 +1133,53 @@ function createVeriProRoutes({
     }
     const organizationName = safeText(body.organizationName, 'organizationName', 160);
     const jurisdiction = safeText(body.jurisdiction, 'jurisdiction', 120);
-    const xrplAddress = safeText(body.xrplAddress, 'xrplAddress', 64);
-    if (!xrpl.isValidClassicAddress(xrplAddress)) {
-      return err(response, 400, 'invalid_xrpl_address', { field: 'xrplAddress' });
+    let xrplAddress;
+    let registrationProof = null;
+    if (body.walletProofToken !== undefined && body.walletProofToken !== null && body.walletProofToken !== '') {
+      if (typeof body.walletProofToken !== 'string' || !body.walletProofToken.startsWith(WALLET_PROOF_PREFIX) || body.walletProofToken.length > 1024) {
+        return err(response, 401, 'wallet_proof_failed');
+      }
+      let proof;
+      try {
+        const raw = JSON.parse(Buffer.from(body.walletProofToken.slice(WALLET_PROOF_PREFIX.length), 'base64url').toString('utf8'));
+        if (!raw || typeof raw.d !== 'string' || typeof raw.n !== 'string' || typeof raw.t !== 'string') {
+          return err(response, 401, 'wallet_proof_failed');
+        }
+        proof = decryptPrivateData({
+          private_data: Buffer.from(raw.d, 'base64url'),
+          private_nonce: Buffer.from(raw.n, 'base64url'),
+          private_auth_tag: Buffer.from(raw.t, 'base64url'),
+        });
+      } catch {
+        return err(response, 401, 'wallet_proof_failed');
+      }
+      if (!proof || proof.scope !== VERIPRO_WALLET_REG_SCOPE || proof.network !== network || typeof proof.address !== 'string' || !xrpl.isValidClassicAddress(proof.address)) {
+        return err(response, 401, 'wallet_proof_failed');
+      }
+      if (typeof proof.expiresAt !== 'string' || !(Date.parse(proof.expiresAt) > now())) {
+        return err(response, 410, 'xaman_expired');
+      }
+      if (typeof proof.jti !== 'string' || !proof.jti || typeof proof.jkt !== 'string' || !proof.jkt) {
+        return err(response, 401, 'wallet_proof_failed');
+      }
+      const device = await readDeviceProof(request, response, { required: true, expectedJkt: proof.jkt });
+      if (!device) return undefined;
+      registrationProof = { jti: proof.jti, expiresAt: proof.expiresAt };
+      xrplAddress = proof.address;
+      if (body.xrplAddress !== undefined && body.xrplAddress !== null && body.xrplAddress !== '') {
+        const supplied = safeText(body.xrplAddress, 'xrplAddress', 64);
+        if (supplied !== xrplAddress) {
+          return err(response, 400, 'invalid_xrpl_address', { field: 'xrplAddress' });
+        }
+      }
+    } else {
+      if (body.xrplAddress === undefined || body.xrplAddress === null || body.xrplAddress === '') {
+        return err(response, 400, 'missing_field', { field: 'xrplAddress' });
+      }
+      xrplAddress = safeText(body.xrplAddress, 'xrplAddress', 64);
+      if (!xrpl.isValidClassicAddress(xrplAddress)) {
+        return err(response, 400, 'invalid_xrpl_address', { field: 'xrplAddress' });
+      }
     }
     if (controlledAddresses && controlledAddresses.has(xrplAddress)) {
       return err(response, 400, 'controlled_address_forbidden', { field: 'xrplAddress' });
@@ -1096,7 +1222,20 @@ function createVeriProRoutes({
       return err(response, 429, 'too_many_codes');
     }
 
-    const created = await veriproStore.createMember({
+    if (registrationProof) {
+      if (typeof veriproStore.consumeWalletProofJti !== 'function') return err(response, 503, 'wallet_proof_unavailable');
+      let fresh;
+      try {
+        fresh = await veriproStore.consumeWalletProofJti(registrationProof.jti, registrationProof.expiresAt, now());
+      } catch {
+        return err(response, 503, 'wallet_proof_unavailable');
+      }
+      if (!fresh) return err(response, 401, 'wallet_proof_failed');
+    }
+
+    let created;
+    try {
+      created = await veriproStore.createMember({
       id,
       memberRole,
       organizationName,
@@ -1123,6 +1262,13 @@ function createVeriProRoutes({
         screenedAt: new Date(nowMs).toISOString(),
       },
     }, nowMs);
+    } catch (error) {
+      // Nothing was registered, so the proof stays usable on this phone.
+      if (registrationProof && typeof veriproStore.releaseWalletProofJti === 'function') {
+        await veriproStore.releaseWalletProofJti(registrationProof.jti).catch(() => undefined);
+      }
+      throw error;
+    }
 
     if (created && created.conflict) {
       return err(response, 409, created.conflict);
@@ -1671,8 +1817,11 @@ function createVeriProRoutes({
       ]);
       if (!need) return err(response, 404, 'job_not_found');
       const own = nativeDetailsVisible(job, viewer);
-      if (viewer && PRO_ACCEPT_ROLES.includes(viewer.memberRole) && !own && !matchesProfile(viewer, job.tradeCategory)) {
-        return err(response, 404, 'job_not_found');
+      const signedIn = viewer || await sessionViewingMember(request);
+      if (signedIn && PRO_ACCEPT_ROLES.includes(signedIn.memberRole) && !own && !sameMember(job.acceptedProId, signedIn.id)) {
+        if (!canViewDetails(signedIn) || !matchesProfile(signedIn, job.tradeCategory)) {
+          return err(response, 404, 'job_not_found');
+        }
       }
       const view = await jobView(job, need, poster, pro, nowMs);
       return sendJson(response, 200, { network, job: own ? view : previewJob(view, need) });
@@ -1685,9 +1834,11 @@ function createVeriProRoutes({
       need.claimedByMemberId ? veriproStore.getMember(need.claimedByMemberId) : null,
       viewingMember(request),
     ]);
-    if (viewer && PRO_ACCEPT_ROLES.includes(viewer.memberRole) && !charityClaimedBy(need, viewer)
-        && !matchesProfile(viewer, needTrade(need))) {
-      return err(response, 404, 'job_not_found');
+    const signedIn = viewer || await sessionViewingMember(request);
+    if (signedIn && PRO_ACCEPT_ROLES.includes(signedIn.memberRole) && !charityClaimedBy(need, signedIn)) {
+      if (!canViewDetails(signedIn) || !matchesProfile(signedIn, needTrade(need))) {
+        return err(response, 404, 'job_not_found');
+      }
     }
     return sendJson(response, 200, {
       network,
