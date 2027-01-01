@@ -86,6 +86,20 @@ function signInEmail({ code, organizationName }) {
 }
 
 /**
+ * One safe log line for a failed provider send: the provider HTTP status and its numeric
+ * error code only. Never the recipient, sender, subject, code, or token.
+ */
+function logEmailFailure(status, code) {
+  console.error('Email send failed (cloudflare status ' + status + ', code ' + code + ').');
+}
+
+/** Numeric provider error code from a Cloudflare API error body, or 'none'. */
+function providerErrorCode(json) {
+  const first = json && Array.isArray(json.errors) ? json.errors[0] : null;
+  return first && Number.isInteger(first.code) ? String(first.code) : 'none';
+}
+
+/**
  * Email provider from env. EMAIL_PROVIDER:
  *   (unset) | 'disabled'  email sign-in is off (default)
  *   'cloudflare'          Cloudflare Email Sending REST API (needs CLOUDFLARE_EMAIL_ACCOUNT_ID,
@@ -126,12 +140,16 @@ function createEmailSender(env = process.env, { fetchImpl = fetch, log = console
             body: JSON.stringify({ from, to: [to], subject, text }),
             signal: AbortSignal.timeout(8000),
           });
-        } catch {
+        } catch (error) {
+          logEmailFailure('none', error && error.name === 'TimeoutError' ? 'timeout' : 'network_error');
           throw new EmailLoginError('email_send_failed');
         }
         let json = null;
         try { json = await response.json(); } catch { json = null; }
-        if (!response.ok || !json || json.success !== true) throw new EmailLoginError('email_send_failed');
+        if (!response.ok || !json || json.success !== true) {
+          logEmailFailure(response.status, providerErrorCode(json));
+          throw new EmailLoginError('email_send_failed');
+        }
       },
     };
   }
