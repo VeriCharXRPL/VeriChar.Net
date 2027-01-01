@@ -113,6 +113,7 @@ async function loadVeriPro() {
   };
 
 
+  sandbox.window.VeriCharSafeUrl = require('./helpers/safeUrl');
   vm.runInNewContext(scriptMatch[1], sandbox);
   await tick();
   return {

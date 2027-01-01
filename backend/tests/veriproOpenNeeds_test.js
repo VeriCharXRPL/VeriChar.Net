@@ -539,6 +539,7 @@ describe('Open charity needs on VeriPro: end-to-end runtime flow', () => {
       if (url.includes('/jobs')) return jsonRes(200, { jobs: [jobA, jobB] });
       return jsonRes(200, {});
     };
+    sandbox.window.VeriCharSafeUrl = require('./helpers/safeUrl');
     vm.runInNewContext(scriptMatch[1], sandbox);
     await getEl('refreshJobs').dispatch('click');
     const acceptBtns = getEl('jobList').findAll((el) => el.tagName === 'BUTTON' && el.textContent === 'Accept job');

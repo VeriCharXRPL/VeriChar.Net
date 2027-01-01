@@ -15,7 +15,7 @@
     if (typeof u !== 'string') return null;
     try {
       const parsed = new URL(u);
-      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app')) return null;
+      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app') || parsed.username || parsed.password || parsed.port) return null;
       return parsed.href;
     } catch (e) { return null; }
   }

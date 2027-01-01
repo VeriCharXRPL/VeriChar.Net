@@ -91,6 +91,7 @@ function domPage(c, pro) {
     },
   };
   sandbox.window = sandbox;
+  sandbox.window.VeriCharSafeUrl = require('./helpers/safeUrl');
   vm.runInNewContext(html.match(/<script id="vc-veripro">([\s\S]*?)<\/script>/)[1], sandbox);
   const button = (label) => get('jobList').find((e) => e.tagName === 'BUTTON' && e.textContent === label)[0];
   return {

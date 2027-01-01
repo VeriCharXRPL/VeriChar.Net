@@ -275,3 +275,48 @@ test('vendor gift search renders only HTTPS transaction links', async () => {
     }
   }
 });
+
+test('account and charity reject Xaman links with credentials or non-default ports', async () => {
+  const code = [
+    'let xamanTimer = null, xamanRetryTimer = null, xamanPollTimer = null, xamanSocket = null, xamanWatchGen = 0, xamanResumeWatch = null, finalizing = false;',
+    section('charity', '  function showXamanWait(x) {', "  $('#xamanForm').addEventListener('submit'"),
+  ].join('\n');
+  const charity = run('charity', code, { showMsg() {}, stopXaman() {}, finalizeXaman() {}, ERRORS: {} });
+  let current;
+  const account = await loadPage({
+    api: async (_method, p) => {
+      if (p === '/v1/account/signin/challenge') {
+        return { status: 201, body: { challengeId: LINK_ID, requestSecret: SECRET, expiresAt: new Date(Date.now() + 300000).toISOString(), xaman: { signUrl: current[0], qrUrl: current[1] } } };
+      }
+      return { status: 404, body: {} };
+    },
+  });
+  account.el('#address').value = security(true).account.address;
+  account.el('#role').value = 'vendor';
+  const good = ['https://xumm.app/sign/abc', 'https://xumm.app/sign/abc_q.png'];
+  const check = async (signUrl, qrUrl, expectedSign, expectedQr) => {
+    current = [signUrl, qrUrl];
+    await account.el('#signinStart').click();
+    await flush();
+    charity.showXamanWait({ signUrl, qrUrl, expiresAt: new Date(Date.now() + 300000).toISOString() });
+    for (const [name, link, qr] of [
+      ['account', account.el('#xamanLink'), account.el('#xamanQr')],
+      ['charity', charity.$('#xamanOpen'), charity.$('#xamanQr')],
+    ]) {
+      assert.equal(link.href || '', expectedSign, name + ' link ' + signUrl);
+      assert.equal(qr.src || '', expectedQr, name + ' QR ' + qrUrl);
+      assert.equal(link.hidden, !expectedSign, name + ' link ' + signUrl);
+      assert.equal(qr.hidden, !expectedQr, name + ' QR ' + qrUrl);
+    }
+  };
+  for (const host of ['xumm.app', 'xaman.app']) {
+    for (const authority of ['user:pass@' + host, 'user@' + host, ':pass@' + host, host + ':8443', host + ':80', 'user:pass@' + host + ':8443']) {
+      const bad = 'https://' + authority + '/sign/abc';
+      await check(...good, ...good);
+      await check(bad, good[1], '', good[1]);
+      await check(good[0], bad, good[0], '');
+    }
+    await check('https://' + host + ':443/sign/abc', 'https://' + host + ':443/sign/abc_q.png',
+      'https://' + host + '/sign/abc', 'https://' + host + '/sign/abc_q.png');
+  }
+});

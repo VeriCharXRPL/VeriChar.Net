@@ -667,6 +667,7 @@ describe('Area-only charity masking in public and donor views', () => {
         return { ok: r.status >= 200 && r.status < 300, status: r.status, body: r.body };
       },
     };
+    Object.assign(sandbox, require('./helpers/safeUrl'));
     vm.createContext(sandbox);
     const fmt = ['  const CLASSIC_RE =', '  const esc =', '  const fmtDate =', '  const short =', '  const xrpFmt =', '  const usdLabel ='].map(line).join('\n');
     vm.runInContext([
