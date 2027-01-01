@@ -1027,6 +1027,9 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   let needId = null;
   let view = null;
+  // The open order answered as someone other than its vendor; re-read it when the tab returns or reconnects.
+  let needAwaitingVendor = false;
+  const recheckNeed = () => { if (needAwaitingVendor && needId) return load(needId, { quiet: true }); return undefined; };
   let files = [];
 
   function timelineHtml(steps) {
@@ -1067,10 +1070,15 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const [r, owner] = await Promise.all([api('/v1/deliveries/needs/' + id), signedInVendor()]);
     if (!r.ok) { $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
     if (r.body && r.body.viewer !== 'vendor') {
-      $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false;
+      // Not this order's vendor: show nothing from it, and check again when the tab comes back or reconnects.
+      view = null;
+      $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#releaseView').hidden = true; $('#keyView').hidden = true; $('#delEmpty').hidden = false;
+      needAwaitingVendor = true;
+      if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) { loadQueue(); recheckNeed(); } }, 30000);
       return showMsg($('#findMsg'), 'warn', accountSessionInfo() ? VAULT_STEPS.mismatch : VAULT_STEPS.signin);
     }
-    if (!quiet) showMsg($('#findMsg'), '', '');
+    needAwaitingVendor = false;
+    showMsg($('#findMsg'), '', '');
     view = r.body;
     payoutAddress = owner.address;
     const n = view.need;
@@ -1453,6 +1461,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (!document.hidden) {
       updateShipCountdowns();
       if (view && view.need && view.need.vendor && view.need.vendor.address) loadQueue();
+      recheckNeed();
     }
   });
 
@@ -1462,7 +1471,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (!view || !view.need) return undefined;
     const request = ++queueRequest;
     $('#releaseView').hidden = false;
-    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) loadQueue(); }, 30000);
+    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) { loadQueue(); recheckNeed(); } }, 30000);
     const owner = knownOwner || await signedInVendor();
     if (request !== queueRequest) return undefined;
     const addr = owner.address;
@@ -1504,11 +1513,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     $('#queueList').querySelectorAll('[data-rel]').forEach((b) => b.addEventListener('click', () => releaseNow(Number(b.dataset.rel))));
     updateShipCountdowns();
     if (!shipCountdownTimer) shipCountdownTimer = setInterval(() => { if (!document.hidden) updateShipCountdowns(); }, 1000);
-    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) loadQueue(); }, 30000);
+    if (!queueTimer) queueTimer = setInterval(() => { if (!document.hidden) { loadQueue(); recheckNeed(); } }, 30000);
     return undefined;
   }
-  $('#refreshQueue').addEventListener('click', () => loadQueue());
-  window.addEventListener('online', () => { if (view && view.need) loadQueue(); });
+  $('#refreshQueue').addEventListener('click', () => { loadQueue(); recheckNeed(); });
+  window.addEventListener('online', () => { if (view && view.need) loadQueue(); recheckNeed(); });
 
   // Opens the payout on THIS device only: the vendor share and the charity's re-locked half are
   // opened with this device's release key, and the result is checked against the escrow's lock.

@@ -4,7 +4,7 @@
  * Delivery confirmation routes (Testnet). Mounted by api.js before the charity portal.
  *
  * Public (anyone; the vendor proves itself by signing with the escrow Destination key):
- *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline
+ *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline (participants only; others get the public summary)
  *   GET  /v1/deliveries/needs/:needId/candidates   unlinked ledger escrows that fund it exactly
  *   GET  /v1/deliveries/needs/:needId/vendor-account   vendor account settings (RequireDest)
  *   POST /v1/deliveries/needs/:needId/escrows      link a donor escrow { owner, sequence }

@@ -121,7 +121,10 @@ async function open(options = {}) {
       const o = orders[id];
       if (!o) return reply(404, { error: 'not_found' });
       const status = state.prepared ? 'funded' : 'released';
+      const acct = state.account;
+      const isVendor = Boolean(acct && ['vendor', 'clinician'].includes(acct.role) && acct.address === o.address);
       return reply(200, {
+        viewer: isVendor ? 'vendor' : null,
         need: { id, quantity: 1, item: 'School Backpack Kit', totalXrp: '2', amountUsd: null, destinationTag: o.tag, vendor: { name: 'Vendor', address: o.address } },
         charity: { name: 'Charity' },
         stage: state.prepared ? 'confirmed' : 'released',
@@ -150,6 +153,8 @@ async function open(options = {}) {
     section('  const UUID_RE =', '  const CLASSIC_RE ='),
     section('  const STAGE_LABEL =', '  // Plain USD amounts'),
     api,
+    "  const VAULT_WHO = 'the wallet this order pays';",
+    section('  const VAULT_STEPS =', '  async function renderVaultBar()'),
     section('  function accountSessionInfo()', '  let needId = null;').replace(/  api\('\/healthz'\)[^\n]*\n/, ''),
     section('  let needId = null;', '  function saveFile('),
     section('  async function acctGet(', '  async function acctPost('),
@@ -194,12 +199,12 @@ async function open(options = {}) {
 describe('vendor portal payout ownership', () => {
   it("shows another vendor's completed order without calling its payment yours", async () => {
     const p = await open({ order: OTHER_ORDER });
-    assert.equal(p.el('needView').hidden, false);
-    assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
-    assert.match(p.el('giftArea').textContent, /Gift: 2 XRP · Paid to vendor/);
-    assert.doesNotMatch(p.el('giftArea').textContent, /paid to you/i);
-    assert.deepEqual(p.queues(), [ME]);
-    assert.match(p.el('queueList').textContent, /gift tag 101/);
+    // Another vendor is not on this order, so the order itself is not shown.
+    assert.equal(p.el('needView').hidden, true);
+    assert.equal(p.el('giftArea').textContent, '');
+    assert.match(p.el('findMsg').textContent, /different wallet or role/);
+    assert.deepEqual(p.queues(), []);
+    assert.doesNotMatch(p.el('queueList').textContent, /gift tag 202/);
     assert.doesNotMatch(p.el('queueList').textContent, /gift tag 202/);
   });
 
@@ -210,7 +215,7 @@ describe('vendor portal payout ownership', () => {
     assert.match(p.el('queueList').textContent, /Paid to you.*gift tag 101/s);
     assert.doesNotMatch(p.el('queueList').textContent, /gift tag 202/);
     await p.find(OTHER_ORDER);
-    assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
+    assert.equal(p.el('needView').hidden, true);
     assert.doesNotMatch(p.el('queueList').textContent, /gift tag 202/);
     await p.find(MY_ORDER);
     assert.equal(p.el('stageChip').textContent, 'Paid to you');
@@ -231,9 +236,9 @@ describe('vendor portal payout ownership', () => {
   it('shows no personal payouts to signed-out users or other account roles', async () => {
     for (const account of [null, { role: 'donor', address: OTHER }, { role: 'vendor', address: null }]) {
       const p = await open({ order: OTHER_ORDER, account });
-      assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
+      assert.equal(p.el('needView').hidden, true);
       assert.doesNotMatch(p.el('giftArea').textContent, /paid to you/i);
-      assert.match(p.el('queueList').textContent, /No gifts payable to you yet\./);
+      assert.doesNotMatch(p.el('queueList').textContent, /gift tag/);
       assert.deepEqual(p.queues(), []);
     }
   });
@@ -299,9 +304,8 @@ describe('vendor portal payout ownership', () => {
       return true;
     });
     const p = await open({ order: OTHER_ORDER, prepared: true });
-    assert.deepEqual(buttons(p), [false, false]);
-    await p.el('dlPkg').fire('click');
-    await p.el('dlKitBackup').fire('click');
+    assert.equal(p.el('needView').hidden, true);
+    assert.equal(p.document.getElementById('dlPkg'), null);
     assert.deepEqual(p.downloads, []);
     assert.equal(p.calls.some((c) => c.path.startsWith('/v1/custody/release-kits/')), false);
 
@@ -323,7 +327,8 @@ describe('vendor portal payout ownership', () => {
       { destination: OTHER },
     ]) {
       const q = await open({ order: MY_ORDER, prepared: true, ...options });
-      assert.deepEqual(buttons(q), [false, false]);
+      if (q.el('needView').hidden) assert.equal(q.document.getElementById('dlPkg'), null);
+      else assert.deepEqual(buttons(q), [false, false]);
     }
     const own = await open({ order: MY_ORDER, prepared: true, noTabStorage: true });
     assert.deepEqual(buttons(own), [true, true]);
@@ -336,11 +341,8 @@ describe('vendor portal payout ownership', () => {
 
   it('uses the existing payment status for another vendor and keeps your own gift wording', async () => {
     const p = await open({ order: OTHER_ORDER });
-    const gift = p.el('giftArea').querySelectorAll('p').map((n) => n.textContent).find((n) => n.startsWith('Gift: '));
-    assert.ok(gift);
-    assert.equal(gift.includes('paid to the vendor.'), false);
-    assert.equal(gift, 'Gift: 2 XRP · Paid to vendor');
-    assert.equal(p.el('stageChip').textContent, 'Paid to vendor');
+    assert.equal(p.el('needView').hidden, true);
+    assert.doesNotMatch(p.el('giftArea').textContent, /paid to/i);
     await p.find(MY_ORDER);
     assert.match(p.el('giftArea').textContent, /Gift: 2 XRP paid to you\./);
   });
