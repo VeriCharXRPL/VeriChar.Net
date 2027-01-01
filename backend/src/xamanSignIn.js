@@ -1,5 +1,7 @@
 'use strict';
 
+const { decodeSignedEscrow } = require('./escrowLedgerWait');
+
 /**
  * One-tap Charity Portal sign-in with Xaman (off-ledger, no transaction, no fee, no XRP needed).
  *
@@ -328,8 +330,10 @@ function verifySignedTxPayload(payload, {
   }
   const lastLedgerSequence = lastLedgerSequenceFromHex(resp.hex);
   const deadline = lastLedgerSequence === null ? {} : { lastLedgerSequence };
-  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true, ...deadline };
-  return { hash: txid, ...deadline };
+  const signed = lastLedgerSequence === null ? decodeSignedEscrow(resp.hex) : null;
+  const signedTx = signed && signed.lastLedgerSequence == null ? { signedTx: signed } : {};
+  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true, ...deadline, ...signedTx };
+  return { hash: txid, ...deadline, ...signedTx };
 }
 
 /**

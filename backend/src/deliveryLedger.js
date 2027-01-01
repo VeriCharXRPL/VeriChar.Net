@@ -275,6 +275,42 @@ async function readFeeDrops(client) {
   return { base_fee: base, open_ledger_fee: /^\d+$/.test(open) && open !== '0' ? open : base };
 }
 
+
+/**
+ * Account Sequence from a validated ledger.
+ * account_info with ledger_index validated. The response is final only when validated is true.
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_info
+ */
+async function validatedAccountSequence(client, account) {
+  const response = await client.request({ command: 'account_info', account, ledger_index: 'validated' });
+  if (response.result?.validated !== true) throw new Error('account sequence is not from a validated ledger');
+  const sequence = Number(response.result?.account_data?.Sequence);
+  if (!Number.isInteger(sequence) || sequence < 1) throw new Error('no account sequence');
+  return sequence;
+}
+
+/**
+ * Whether a Ticket is still in the validated ledger.
+ * Tickets are listed by account_objects type ticket. A missing Ticket has been used.
+ * https://xrpl.org/docs/concepts/accounts/tickets
+ * Returns null if the listing is incomplete, so a partial page is not treated as absence.
+ */
+async function ticketExists(client, account, ticketSequence) {
+  let marker;
+  for (let page = 0; page < 20; page += 1) {
+    const response = await client.request({
+      command: 'account_objects', account, type: 'ticket', ledger_index: 'validated', limit: 200,
+      ...(marker ? { marker } : {}),
+    });
+    if (response.result?.validated !== true) throw new Error('tickets are not from a validated ledger');
+    const objects = response.result?.account_objects || [];
+    if (objects.some((node) => node.LedgerEntryType === 'Ticket' && Number(node.TicketSequence) === ticketSequence)) return true;
+    marker = response.result?.marker;
+    if (!marker) return false;
+  }
+  return null;
+}
+
 function createDeliveryLedger({ openClient }) {
   async function withClient(fn) {
     const client = await openClient();
@@ -292,6 +328,8 @@ function createDeliveryLedger({ openClient }) {
     findEscrowOutcome: (q) => withClient((c) => findEscrowOutcome(c, q)),
     validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
     validatedLedgerIndex: () => withClient((c) => validatedLedgerIndex(c)),
+    validatedAccountSequence: (account) => withClient((c) => validatedAccountSequence(c, account)),
+    ticketExists: (account, ticketSequence) => withClient((c) => ticketExists(c, account, ticketSequence)),
     listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
     accountSettings: (address) => withClient((c) => accountSettings(c, address)),
     readEscrowCreateTx: (txHash) => withClient((c) => readEscrowCreateTx(c, txHash)),

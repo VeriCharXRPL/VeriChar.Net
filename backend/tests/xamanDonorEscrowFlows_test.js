@@ -330,58 +330,115 @@ describe('Xaman donor and escrow flows finish cleanly', () => {
     });
   }
 
-  for (const withHash of [true, false]) {
-    it('M-2: a signed gift without LastLedgerSequence ends 1000 ledgers after finish first saw it' + (withHash ? '' : ' (no transaction hash yet)'), async () => {
-      const g = await droppedGift();
-      const path = '/v1/donor/gifts/' + g.start.body.gift.id + '/finish';
-      const finish = (caller = call) => caller('POST', path, { body: { requestSecret: g.start.body.requestSecret } });
-      const hash = sha('bounded' + withHash + g.need.id).toUpperCase();
-      xaman.signTx(g.created.uuid, { txid: withHash ? hash : null, account: donor.classicAddress, dispatched: 'terQUEUED' });
-      const blob = signedHex(g.created.body.txjson);
-      xaman.payloads.get(g.created.uuid).response.hex = blob;
-      const initial = ledger.ledgerIndex;
-      try {
-        assert.equal(xrpl.decode(blob).LastLedgerSequence, undefined);
-        assert.equal((await finish()).status, 202);
-        ledger.ledgerIndex = initial + 500;
-        const restarted = callOn((await startServer()).base);
-        assert.equal((await finish(restarted)).status, 202, 'a new server keeps waiting');
-        ledger.ledgerIndex = initial + 1000;
-        assert.equal((await finish()).status, 202, 'still within the wait');
-        ledger.ledgerIndex = initial + 1001;
-        const ended = await finish(restarted);
-        assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
-        const repeat = await finish();
-        assert.deepEqual([repeat.status, repeat.body.error], [409, 'escrow_tx_failed']);
-        clock += 1000;
-        const kit = await kitForNeed(g.need);
-        const again = await call('POST', '/v1/donor/needs/' + g.need.id + '/gifts', { body: { method: 'xaman', condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
-        assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
-      } finally {
-        ledger.ledgerIndex = initial;
-      }
-    });
+  function signNoLls(created, { txid = null, ticketSequence = null, sequence = 77 } = {}) {
+    xaman.signTx(created.uuid, { txid, account: donor.classicAddress, dispatched: 'terQUEUED' });
+    const tx = { ...created.body.txjson, Account: donor.classicAddress, Sequence: ticketSequence ? 0 : sequence, Fee: '12', SigningPubKey: donor.publicKey };
+    if (ticketSequence) tx.TicketSequence = ticketSequence;
+    delete tx.LastLedgerSequence;
+    const blob = donor.sign(tx).tx_blob;
+    xaman.payloads.get(created.uuid).response.hex = blob;
+    return { blob, hash: xrpl.hashes.hashSignedTx(blob).toUpperCase(), tx };
   }
 
-  it('M-2: a gift without LastLedgerSequence that reaches the ledger still links after the wait limit', async () => {
+  function ledgerProofs({ sequence = 77, ticket = true, closeTime = 1 } = {}) {
+    ledger.validatedAccountSequence = async () => sequence;
+    ledger.ticketExists = async () => ticket;
+    ledger.validatedCloseTime = async () => closeTime;
+  }
+
+  it('no-LLS: a second gift is not reserved while the signed original is still pending, and the original links later', async () => {
     const g = await droppedGift();
     const finish = () => call('POST', '/v1/donor/gifts/' + g.start.body.gift.id + '/finish', { body: { requestSecret: g.start.body.requestSecret } });
-    const hash = sha('bounded-late' + g.need.id).toUpperCase();
-    xaman.signTx(g.created.uuid, { txid: hash, account: donor.classicAddress, dispatched: 'terQUEUED' });
-    xaman.payloads.get(g.created.uuid).response.hex = signedHex(g.created.body.txjson);
+    const signed = signNoLls(g.created, { txid: null });
+    ledgerProofs({ sequence: 77 });
+    const waiting = await finish();
+    assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], JSON.stringify(waiting.body));
     const initial = ledger.ledgerIndex;
+    ledger.ledgerIndex = initial + 1001;
+    clock += 16 * 60_000;
     try {
-      assert.equal((await finish()).status, 202);
-      ledger.ledgerIndex = initial + 1001;
-      land(g.created.body.txjson, hash);
+      const still = await finish();
+      assert.deepEqual([still.status, still.body.state], [202, 'waiting_for_ledger'], JSON.stringify(still.body));
+      const kit = await kitForNeed(g.need);
+      const second = await call('POST', '/v1/donor/needs/' + g.need.id + '/gifts', { body: { method: 'xaman', condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
+      assert.equal(second.status, 409, JSON.stringify(second.body));
+      assert.equal(second.body.error, 'need_reserved');
+      land(g.created.body.txjson, signed.hash);
       const done = await finish();
       assert.equal(done.status, 201, JSON.stringify(done.body));
     } finally {
       ledger.ledgerIndex = initial;
+      clock -= 16 * 60_000;
     }
   });
 
-  it('M-2: a rollover without LastLedgerSequence ends after the same limit and frees its reservation', async () => {
+  it('no-LLS: Sequence already used in a validated ledger is a final failure and releases the reservation', async () => {
+    const g = await droppedGift();
+    const finish = () => call('POST', '/v1/donor/gifts/' + g.start.body.gift.id + '/finish', { body: { requestSecret: g.start.body.requestSecret } });
+    signNoLls(g.created, { txid: sha('seq' + g.need.id).toUpperCase() });
+    ledgerProofs({ sequence: 77 });
+    assert.equal((await finish()).status, 202);
+    ledger.validatedAccountSequence = async () => 78;
+    const ended = await finish();
+    assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+    clock += 1000;
+    const kit = await kitForNeed(g.need);
+    const again = await call('POST', '/v1/donor/needs/' + g.need.id + '/gifts', { body: { method: 'xaman', condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+  });
+
+  it('no-LLS: a consumed Ticket is a final failure', async () => {
+    const g = await droppedGift();
+    const finish = () => call('POST', '/v1/donor/gifts/' + g.start.body.gift.id + '/finish', { body: { requestSecret: g.start.body.requestSecret } });
+    signNoLls(g.created, { ticketSequence: 12 });
+    ledgerProofs({ ticket: true, sequence: 1 });
+    assert.equal((await finish()).status, 202);
+    ledger.ticketExists = async () => false;
+    const ended = await finish();
+    assert.deepEqual([ended.status, ended.body.error, ended.body.txResult], [409, 'escrow_tx_failed', 'Ticket consumed'], JSON.stringify(ended.body));
+  });
+
+  it('no-LLS: a validated close time strictly after CancelAfter is a final failure', async () => {
+    const g = await droppedGift();
+    const finish = () => call('POST', '/v1/donor/gifts/' + g.start.body.gift.id + '/finish', { body: { requestSecret: g.start.body.requestSecret } });
+    const signed = signNoLls(g.created);
+    const cancelAfter = xrpl.decode(signed.blob).CancelAfter;
+    assert.ok(Number.isInteger(cancelAfter));
+    ledgerProofs({ sequence: 77, closeTime: cancelAfter });
+    assert.equal((await finish()).status, 202, 'equal to CancelAfter can still succeed');
+    ledger.validatedCloseTime = async () => cancelAfter + 1;
+    const ended = await finish();
+    assert.deepEqual([ended.status, ended.body.error, ended.body.txResult], [409, 'escrow_tx_failed', 'tecNO_PERMISSION'], JSON.stringify(ended.body));
+  });
+
+  it('no-LLS: reconcile links a landed transaction and releases a proven failure', async () => {
+    const g = await droppedGift();
+    const signed = signNoLls(g.created);
+    ledgerProofs({ sequence: 77 });
+    const finish = () => call('POST', '/v1/donor/gifts/' + g.start.body.gift.id + '/finish', { body: { requestSecret: g.start.body.requestSecret } });
+    assert.equal((await finish()).status, 202);
+    land(g.created.body.txjson, signed.hash);
+    const servers = await startServer();
+    const linked = await servers.server.noLlsReconcile.runOnce();
+    assert.equal(linked.linked, 1, JSON.stringify(linked));
+    const stored = await stores.donorStore.getRequest(g.start.body.gift.id);
+    assert.equal(stored.status, 'linked');
+
+    const g2 = await droppedGift();
+    signNoLls(g2.created);
+    ledgerProofs({ sequence: 77 });
+    const finish2 = () => call('POST', '/v1/donor/gifts/' + g2.start.body.gift.id + '/finish', { body: { requestSecret: g2.start.body.requestSecret } });
+    assert.equal((await finish2()).status, 202);
+    ledger.validatedAccountSequence = async () => 90;
+    const released = await servers.server.noLlsReconcile.runOnce();
+    assert.ok(released.released >= 1, JSON.stringify(released));
+    clock += 1000;
+    const kit = await kitForNeed(g2.need);
+    const again = await call('POST', '/v1/donor/needs/' + g2.need.id + '/gifts', { body: { method: 'xaman', condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares } });
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+  });
+
+  it('no-LLS: a rollover stays pending past 1000 ledgers and ends only when failure is proven', async () => {
     const g = await fundedGift();
     const newCancelAfter = g.escrow.cancelAfter + 10 * 86400;
     const startRoll = async () => {
@@ -392,21 +449,17 @@ describe('Xaman donor and escrow flows finish cleanly', () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const created = xaman.last();
     const finish = () => call('POST', '/v1/donor/gifts/' + r.body.gift.id + '/finish', { body: { requestSecret: r.body.requestSecret } });
-    xaman.signTx(created.uuid, { txid: sha('roll' + g.need.id).toUpperCase(), account: donor.classicAddress, dispatched: 'terQUEUED' });
-    xaman.payloads.get(created.uuid).response.hex = signedHex(created.body.txjson);
+    signNoLls(created);
+    ledgerProofs({ sequence: 77 });
+    assert.equal((await finish()).status, 202);
     const initial = ledger.ledgerIndex;
+    ledger.ledgerIndex = initial + 1001;
     try {
-      assert.equal((await finish()).status, 202);
-      ledger.ledgerIndex = initial + 1000;
-      assert.equal((await finish()).status, 202);
-      ledger.ledgerIndex = initial + 1001;
+      const still = await finish();
+      assert.deepEqual([still.status, still.body.state], [202, 'waiting_for_ledger'], JSON.stringify(still.body));
+      ledger.validatedAccountSequence = async () => 78;
       const ended = await finish();
       assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
-      clock += 1000;
-      const stored = await stores.donorStore.getRequest(r.body.gift.id);
-      assert.ok(Date.parse(stored.expiresAt) <= clock, 'the rollover reservation is released');
-      const again = await startRoll();
-      assert.equal(again.status, 201, JSON.stringify(again.body));
     } finally {
       ledger.ledgerIndex = initial;
     }

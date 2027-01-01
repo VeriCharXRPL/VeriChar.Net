@@ -53,7 +53,12 @@ function requestFromRow(r) {
     createTxHash: r.create_tx_hash || null,
     escrowId: r.escrow_id || null,
     lastLedgerSequence: r.last_ledger_sequence == null ? null : Number(r.last_ledger_sequence),
-    ledgerWaitStarted: r.ledger_wait_started == null ? null : Number(r.ledger_wait_started),
+    noLlsPending: r.no_lls_pending === true,
+    signedTxHash: r.signed_tx_hash || null,
+    signedSequence: r.signed_sequence == null ? null : Number(r.signed_sequence),
+    signedTicketSequence: r.signed_ticket_sequence == null ? null : Number(r.signed_ticket_sequence),
+    signedAccount: r.signed_account || null,
+    signedCancelAfter: r.signed_cancel_after == null ? null : Number(r.signed_cancel_after),
     createdAt: iso(r.created_at),
     expiresAt: iso(r.expires_at),
     linkedAt: iso(r.linked_at),
@@ -164,11 +169,26 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       x.consumedAt = iso(nowMs);
       return true;
     },
-    async startLedgerWait(id, ledgerIndex) {
+    async recordNoLlsPending(id, facts) {
       const r = requests.get(id);
-      if (!r) throw new Error('gift request not found');
-      if (r.ledgerWaitStarted == null) r.ledgerWaitStarted = ledgerIndex;
-      return r.ledgerWaitStarted;
+      if (!r || r.status !== 'started') return null;
+      r.noLlsPending = true;
+      if (facts.hash) r.signedTxHash = String(facts.hash).toUpperCase();
+      if (facts.account) r.signedAccount = facts.account;
+      if (Number.isInteger(facts.sequence)) r.signedSequence = facts.sequence;
+      if (Number.isInteger(facts.ticketSequence)) r.signedTicketSequence = facts.ticketSequence;
+      if (Number.isInteger(facts.cancelAfter)) r.signedCancelAfter = facts.cancelAfter;
+      return strip(r);
+    },
+    async listNoLlsCandidates(limit = 25) {
+      return [...requests.values()]
+        .filter((r) => r.status === 'started' && r.method === 'xaman' && r.payloadUuid)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        .slice(0, limit)
+        .map(strip);
+    },
+    async withReconcileLock(fn) {
+      return fn();
     },
     async createRefundXamanRequest(r) {
       for (const [id, x] of refundXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) refundXamanRequests.delete(id);
@@ -199,7 +219,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     },
     async startRequest(record, nowMs = now()) {
       for (const r of requests.values()) {
-        if (r.needId === record.needId && r.status === 'started' && Date.parse(r.expiresAt) > nowMs) return { conflict: 'need_reserved' };
+        if (r.needId === record.needId && r.status === 'started' && (r.noLlsPending === true || Date.parse(r.expiresAt) > nowMs)) return { conflict: 'need_reserved' };
       }
       const used = [...requests.values()].some((r) => r.condition === record.condition) || (await linkedConditions()).includes(record.condition);
       if (used) return { conflict: 'condition_already_used' };
@@ -227,6 +247,7 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const current = Date.parse(r.expiresAt);
       const next = Math.min(current, Math.max(created + 1, nowMs));
       r.expiresAt = iso(next);
+      r.noLlsPending = false;
     },
     hasGiftRequestsForNeed(needId) {
       for (const r of requests.values()) if (r.needId === needId) return true;
@@ -406,13 +427,47 @@ function createPgDonorStore({ pool } = {}) {
       );
       return rowCount === 1;
     },
-    async startLedgerWait(id, ledgerIndex) {
+    async recordNoLlsPending(id, facts) {
       const { rows } = await getPool().query(
-        'UPDATE donor_gift_requests SET ledger_wait_started = COALESCE(ledger_wait_started, $2) WHERE id = $1 RETURNING ledger_wait_started',
-        [id, ledgerIndex]
+        `UPDATE donor_gift_requests SET
+           no_lls_pending = true,
+           signed_tx_hash = COALESCE(signed_tx_hash, $2),
+           signed_account = COALESCE(signed_account, $3),
+           signed_sequence = COALESCE(signed_sequence, $4),
+           signed_ticket_sequence = COALESCE(signed_ticket_sequence, $5),
+           signed_cancel_after = COALESCE(signed_cancel_after, $6)
+         WHERE id = $1 AND status = 'started'
+         RETURNING *`,
+        [id, facts.hash ? String(facts.hash).toUpperCase() : null, facts.account || null,
+          Number.isInteger(facts.sequence) ? facts.sequence : null,
+          Number.isInteger(facts.ticketSequence) ? facts.ticketSequence : null,
+          Number.isInteger(facts.cancelAfter) ? facts.cancelAfter : null]
       );
-      if (!rows[0]) throw new Error('gift request not found');
-      return Number(rows[0].ledger_wait_started);
+      return rows[0] ? requestFromRow(rows[0]) : null;
+    },
+    async listNoLlsCandidates(limit = 25) {
+      const { rows } = await getPool().query(
+        `SELECT * FROM donor_gift_requests
+          WHERE status = 'started' AND method = 'xaman' AND payload_uuid IS NOT NULL
+          ORDER BY created_at ASC
+          LIMIT $1`,
+        [limit]
+      );
+      return rows.map(requestFromRow);
+    },
+    async withReconcileLock(fn) {
+      const client = await getPool().connect();
+      try {
+        const locked = await client.query('SELECT pg_try_advisory_lock($1) AS ok', [872341139]);
+        if (!locked.rows[0] || locked.rows[0].ok !== true) return null;
+        try {
+          return await fn();
+        } finally {
+          await client.query('SELECT pg_advisory_unlock($1)', [872341139]);
+        }
+      } finally {
+        client.release();
+      }
     },
     async createRefundXamanRequest(r) {
       await getPool().query('DELETE FROM donor_refund_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
@@ -469,7 +524,7 @@ function createPgDonorStore({ pool } = {}) {
           // Serialize starts per need, then check the reservation.
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`donor_gift:${record.needId}`]);
           const held = await client.query(
-            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND expires_at > $2 LIMIT 1`,
+            `SELECT 1 FROM donor_gift_requests WHERE need_id = $1 AND status = 'started' AND (no_lls_pending OR expires_at > $2) LIMIT 1`,
             [record.needId, iso(nowMs)]
           );
           if (held.rows[0]) return { conflict: 'need_reserved' };
@@ -543,7 +598,8 @@ function createPgDonorStore({ pool } = {}) {
     async releaseReservation(id, nowMs = Date.now()) {
       await getPool().query(
         `UPDATE donor_gift_requests
-         SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz))
+         SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz)),
+             no_lls_pending = false
          WHERE id = $1 AND status = 'started'`,
         [id, iso(nowMs)]
       );

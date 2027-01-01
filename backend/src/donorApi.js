@@ -66,7 +66,7 @@ const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
-const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded } = require('./escrowLedgerWait');
+const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 const { getPreviousApplicationDataKey } = require('./applicationData');
 
@@ -571,7 +571,7 @@ function createDonorRoutes({
       endGiftCookie();
       return sendJson(response, 200, { network: NETWORK, state: 'linked', gift: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
-    const found = await txHashFor(reqRecord, body);
+    let found = await txHashFor(reqRecord, body);
     if (found.error) return sendJson(response, found.status, { error: found.error });
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
@@ -589,9 +589,13 @@ function createDonorRoutes({
       return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: found.txResult, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
     }
     if (found.state === 'declined' || found.state === 'expired') {
-      await releaseIfSupported(reqRecord.id);
-      endGiftCookie();
-      return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+      if (reqRecord.noLlsPending) {
+        found = { state: 'waiting_for_ledger', payloadResolved: true };
+      } else {
+        await releaseIfSupported(reqRecord.id);
+        endGiftCookie();
+        return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt });
+      }
     }
     if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)) {
       if (!ledgerAllowed(response)) return undefined;
@@ -608,7 +612,34 @@ function createDonorRoutes({
         return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped });
       }
     }
-    if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+    if (found.state) {
+      let facts = null;
+      try {
+        facts = await prepareNoLls({ donorStore }, reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (facts && found.state === 'waiting_for_ledger' && found.payloadResolved === true) {
+        if (!ledgerAllowed(response)) return undefined;
+        let judged;
+        try {
+          judged = await judgeNoLastLedger(ledger, facts);
+        } catch (error) {
+          if (!(error instanceof LedgerUnavailable)) throw error;
+          return sendJson(response, 502, { error: 'testnet_unavailable' });
+        }
+        if (judged.kind === 'failed') {
+          await releaseIfSupported(reqRecord.id);
+          endGiftCookie();
+          return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: judged.result, createTxUrl: gifts.explorerTx(facts.hash) });
+        }
+        if (judged.kind === 'landed') {
+          found = { hash: facts.hash };
+        }
+      }
+      if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+    }
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -637,17 +668,27 @@ function createDonorRoutes({
     if (!created) {
       let dropped;
       try {
-        dropped = await droppedAfterLastLedger(reqRecord, found);
+        const facts = await prepareNoLls({ donorStore }, reqRecord, found);
+        if (facts) {
+          const judged = await judgeNoLastLedger(ledger, facts);
+          if (judged.kind === 'landed') {
+            created = judged.inspected;
+          } else if (judged.kind === 'failed') {
+            dropped = judged.result;
+          }
+        } else {
+          dropped = await droppedAfterLastLedger(reqRecord, found);
+        }
       } catch (error) {
         if (!(error instanceof LedgerUnavailable)) throw error;
         return sendJson(response, 502, { error: 'testnet_unavailable' });
       }
-      if (dropped) {
+      if (!created && dropped) {
         await releaseIfSupported(reqRecord.id);
         endGiftCookie();
         return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
-      return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+      if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
     }
     // Signed by another wallet: release only if this is still this request's own transaction.
     async function rejectWrongOwner(extra) {

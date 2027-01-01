@@ -1,3 +1,5 @@
+'use strict';
+
 /**
  * Where a signed Xaman EscrowCreate stands when the ledger does not show it yet.
  * https://xrpl.org/docs/concepts/transactions/reliable-transaction-submission
@@ -5,52 +7,195 @@
  * With LastLedgerSequence: the ledger never includes the transaction after that ledger, so a
  * transaction still not found once the validated ledger reaches it has failed.
  *
- * Without LastLedgerSequence (Xaman skips autofill for multisignature transactions): the same
- * xrpl.org page says there is no limit to how much later the transaction can be included.
- * 1000 ledgers is a VeriChar waiting limit, far longer than the 4 ledgers xrpl.org recommends
- * for automated submission; it does not prove the transaction can never land. The transaction
- * is checked again before the reservation is released.
+ * Without LastLedgerSequence (Xaman skips autofill for multisignature transactions): xrpl.org
+ * says a transaction with no expiration can be included at any later time. Waiting longer is
+ * not proof of failure, so the reservation stays pending until failure is proven:
+ *
+ * 1. tx by hash. A validated result is final: tesSUCCESS links, any other result failed.
+ *    https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/transaction-methods/tx
+ *    txnNotFound alone is not final.
+ * 2. If the hash is not in a validated ledger, the signed Sequence can no longer be used once
+ *    the account's Sequence in a validated ledger is greater than it. A transaction uses its
+ *    sequence only when it is included in a validated ledger, including tec results.
+ *    https://xrpl.org/docs/references/protocol/data-types/basic-data-types
+ *    https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_info
+ *    A TicketSequence is used up when that Ticket is gone from the validated ledger.
+ *    https://xrpl.org/docs/concepts/accounts/tickets
+ * 3. EscrowCreate fails with tecNO_PERMISSION when the parent close time is strictly after
+ *    CancelAfter (rippled EscrowCreate::doApply). Both are seconds since the Ripple Epoch,
+ *    2000-01-01T00:00:00Z. The next ledger's parent close time is the latest validated
+ *    ledger's close_time, so a validated close_time strictly after CancelAfter means the
+ *    create can no longer succeed.
+ *    https://xrpl.org/docs/references/protocol/transactions/types/escrowcreate
+ *    https://xrpl.org/docs/references/protocol/data-types/basic-data-types
+ *
+ * After a sequence, ticket, or CancelAfter proof, the hash is read again. If it validated in
+ * the meantime, that result wins.
  */
-const NO_LAST_LEDGER_WAIT = 1000;
+
+const xrpl = require('xrpl');
 
 class LedgerUnavailable extends Error {}
 
-function tracksLedgerWait(reqRecord, found) {
-  if (Number.isInteger(found.lastLedgerSequence)) return true;
-  return reqRecord.method === 'xaman' && (Boolean(found.hash) || (found.state === 'waiting_for_ledger' && found.payloadResolved === true));
+function decodeSignedEscrow(hex) {
+  if (typeof hex !== 'string' || hex.length < 2 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  let tx;
+  try {
+    tx = xrpl.decode(hex);
+  } catch {
+    return null;
+  }
+  if (!tx || tx.TransactionType !== 'EscrowCreate') return null;
+  let hash;
+  try {
+    hash = xrpl.hashes.hashSignedTx(hex).toUpperCase();
+  } catch {
+    return null;
+  }
+  const ticket = Number.isInteger(tx.TicketSequence) && tx.TicketSequence > 0 ? tx.TicketSequence : null;
+  const sequence = Number.isInteger(tx.Sequence) ? tx.Sequence : null;
+  return {
+    hash,
+    account: typeof tx.Account === 'string' ? tx.Account : null,
+    sequence,
+    ticketSequence: ticket,
+    cancelAfter: Number.isInteger(tx.CancelAfter) ? tx.CancelAfter : null,
+    lastLedgerSequence: Number.isInteger(tx.LastLedgerSequence) ? tx.LastLedgerSequence : null,
+  };
 }
 
-/** Returns the failure reason when waiting should end, else null. */
-async function ledgerWaitEnded({ ledger, donorStore }, reqRecord, found) {
-  if (!tracksLedgerWait(reqRecord, found) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return null;
+function tracksLedgerWait(reqRecord, found) {
+  if (Number.isInteger(found.lastLedgerSequence)) return true;
+  return false;
+}
+
+function isNoLastLedger(reqRecord, found) {
+  return Boolean(reqRecord && reqRecord.method === 'xaman' && found && found.signedTx && found.signedTx.lastLedgerSequence == null
+    && (found.hash || found.signedTx.hash) && (found.state === 'waiting_for_ledger' ? found.payloadResolved === true : !found.state || found.hash));
+}
+
+async function lookupHash(ledger, hash) {
+  if (!hash) return { status: 'pending' };
+  if (typeof ledger.inspectEscrowCreateTx === 'function') return ledger.inspectEscrowCreateTx(hash);
+  const created = await ledger.readEscrowCreateTx(hash);
+  return created ? { status: 'ok', ...created } : { status: 'pending' };
+}
+
+async function validatedAccountSequence(ledger, account) {
+  if (typeof ledger.validatedAccountSequence !== 'function') return null;
+  return ledger.validatedAccountSequence(account);
+}
+
+async function ticketStillExists(ledger, account, ticketSequence) {
+  if (typeof ledger.ticketExists !== 'function') return null;
+  return ledger.ticketExists(account, ticketSequence);
+}
+
+/**
+ * Decide a signed EscrowCreate that has no LastLedgerSequence.
+ * Returns { kind: 'pending' } | { kind: 'landed', inspected } | { kind: 'failed', result }.
+ */
+async function judgeNoLastLedger(ledger, facts) {
+  if (!facts || !facts.hash) return { kind: 'pending' };
+  let inspected;
+  try {
+    inspected = await lookupHash(ledger, facts.hash);
+  } catch {
+    throw new LedgerUnavailable('testnet_unavailable');
+  }
+  if (inspected && inspected.status === 'ok') return { kind: 'landed', inspected };
+  if (inspected && inspected.status === 'failed') return { kind: 'failed', result: inspected.result || 'failed', inspected };
+  if (inspected && inspected.status === 'not_escrow_create') return { kind: 'failed', result: 'not_escrow_create', inspected };
+
+  const recheck = async (result) => {
+    let again;
+    try {
+      again = await lookupHash(ledger, facts.hash);
+    } catch {
+      throw new LedgerUnavailable('testnet_unavailable');
+    }
+    if (again && again.status === 'ok') return { kind: 'landed', inspected: again };
+    if (again && again.status === 'failed') return { kind: 'failed', result: again.result || 'failed', inspected: again };
+    if (again && again.status === 'not_escrow_create') return { kind: 'failed', result: 'not_escrow_create', inspected: again };
+    return { kind: 'failed', result };
+  };
+
+  try {
+    if (Number.isInteger(facts.ticketSequence) && facts.account) {
+      const exists = await ticketStillExists(ledger, facts.account, facts.ticketSequence);
+      if (exists === false) return recheck('Ticket consumed');
+    } else if (Number.isInteger(facts.sequence) && facts.sequence > 0 && facts.account) {
+      const sequence = await validatedAccountSequence(ledger, facts.account);
+      if (Number.isInteger(sequence) && sequence > facts.sequence) return recheck('Sequence already used');
+    }
+    if (Number.isInteger(facts.cancelAfter) && typeof ledger.validatedCloseTime === 'function') {
+      const closeTime = await ledger.validatedCloseTime();
+      // Strictly after: rippled after() is true only when the close time is later than CancelAfter.
+      if (Number.isSafeInteger(closeTime) && closeTime > facts.cancelAfter) return recheck('tecNO_PERMISSION');
+    }
+  } catch (error) {
+    if (error instanceof LedgerUnavailable) throw error;
+    throw new LedgerUnavailable('testnet_unavailable');
+  }
+  return { kind: 'pending' };
+}
+
+/** LastLedgerSequence path only. Returns the failure reason or null. */
+async function ledgerWaitEnded({ ledger }, reqRecord, found) {
+  if (!Number.isInteger(found.lastLedgerSequence) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return null;
   let current;
   try {
     current = await ledger.validatedLedgerIndex();
   } catch {
     throw new LedgerUnavailable('testnet_unavailable');
   }
-  if (Number.isInteger(found.lastLedgerSequence)) return current >= found.lastLedgerSequence ? 'LastLedgerSequence passed' : null;
-  if (typeof donorStore.startLedgerWait !== 'function') return null;
-  const started = Number.isInteger(reqRecord.ledgerWaitStarted)
-    ? reqRecord.ledgerWaitStarted
-    : await donorStore.startLedgerWait(reqRecord.id, current);
-  if (current <= started + NO_LAST_LEDGER_WAIT) return null;
-  if (found.hash) {
-    let landed;
-    try {
-      if (typeof ledger.inspectEscrowCreateTx === 'function') {
-        const again = await ledger.inspectEscrowCreateTx(found.hash);
-        landed = Boolean(again && again.status !== 'pending');
-      } else {
-        landed = Boolean(await ledger.readEscrowCreateTx(found.hash));
-      }
-    } catch {
-      throw new LedgerUnavailable('testnet_unavailable');
-    }
-    // It reached the ledger between the two reads: leave it for the next check, which reads it first.
-    if (landed) return null;
-  }
-  return 'ledger wait ended';
+  return current >= found.lastLedgerSequence ? 'LastLedgerSequence passed' : null;
 }
 
-module.exports = { NO_LAST_LEDGER_WAIT, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded };
+function factsFromRecord(reqRecord) {
+  if (!reqRecord || !reqRecord.noLlsPending) return null;
+  return {
+    hash: reqRecord.signedTxHash,
+    account: reqRecord.signedAccount,
+    sequence: reqRecord.signedSequence,
+    ticketSequence: reqRecord.signedTicketSequence,
+    cancelAfter: reqRecord.signedCancelAfter,
+  };
+}
+
+function factsFromFound(found) {
+  const signed = found && found.signedTx;
+  if (!signed) return null;
+  return {
+    hash: (found.hash || signed.hash || '').toUpperCase(),
+    account: signed.account,
+    sequence: signed.sequence,
+    ticketSequence: signed.ticketSequence,
+    cancelAfter: signed.cancelAfter,
+  };
+}
+
+async function prepareNoLls({ donorStore }, reqRecord, found) {
+  const fresh = isNoLastLedger(reqRecord, found) ? factsFromFound(found) : null;
+  const known = reqRecord && reqRecord.noLlsPending ? factsFromRecord(reqRecord) : null;
+  const facts = fresh || known;
+  if (!facts || !facts.hash) return null;
+  if (fresh && donorStore && typeof donorStore.recordNoLlsPending === 'function') {
+    const saved = await donorStore.recordNoLlsPending(reqRecord.id, fresh);
+    if (saved) Object.assign(reqRecord, saved);
+    else reqRecord.noLlsPending = true;
+  }
+  return facts;
+}
+
+module.exports = {
+  LedgerUnavailable,
+  tracksLedgerWait,
+  ledgerWaitEnded,
+  decodeSignedEscrow,
+  isNoLastLedger,
+  judgeNoLastLedger,
+  factsFromRecord,
+  factsFromFound,
+  prepareNoLls,
+};

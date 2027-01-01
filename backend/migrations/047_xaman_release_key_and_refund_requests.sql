@@ -42,7 +42,13 @@ CREATE TABLE IF NOT EXISTS donor_refund_xaman_requests (
 );
 CREATE INDEX IF NOT EXISTS donor_refund_xaman_requests_expires_idx ON donor_refund_xaman_requests (expires_at);
 
--- The validated ledger when finish first saw a signed Xaman EscrowCreate whose blob has no
--- LastLedgerSequence. Written once, so a restart or a second server keeps the same cutoff.
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS ledger_wait_started BIGINT
-  CHECK (ledger_wait_started IS NULL OR ledger_wait_started BETWEEN 1 AND 4294967295);
+-- A signed Xaman EscrowCreate whose blob has no LastLedgerSequence stays reserved until the
+-- ledger proves it landed or failed. The signed blob's hash, account, Sequence or
+-- TicketSequence, and CancelAfter are kept so a scheduled reconcile can finish the check
+-- if the donor closes the page.
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS no_lls_pending BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_tx_hash TEXT;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_sequence INTEGER;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_ticket_sequence INTEGER;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_account TEXT;
+ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS signed_cancel_after BIGINT;
