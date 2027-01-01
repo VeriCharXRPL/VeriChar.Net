@@ -13,6 +13,6 @@ export function TestnetBanner({ quiet = false }: { quiet?: boolean }) {
 const s = StyleSheet.create({
   quiet: { borderWidth: 0, paddingHorizontal: 0 },
   chip: { flexDirection: 'row', alignItems: 'center', flexShrink: 0, gap: 6, borderWidth: 1, borderColor: theme.pillBorder, borderRadius: theme.radius.chip, paddingVertical: 5, paddingHorizontal: 10 },
-  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.amber },
-  text: { color: theme.soft, fontSize: 14, lineHeight: 18, fontFamily: theme.font.medium, includeFontPadding: false, paddingRight: 2 },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.amber, flexShrink: 0 },
+  text: { color: theme.soft, fontSize: 12.5, lineHeight: 16, fontFamily: theme.font.medium, includeFontPadding: false, flexShrink: 0 },
 });

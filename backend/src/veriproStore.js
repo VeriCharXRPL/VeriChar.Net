@@ -133,6 +133,7 @@ function createMemoryVeriProStore() {
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
+  const walletProofUses = new Map();
   const confidentiality = new Map();
   const deletedConfidentiality = [];
 
@@ -540,6 +541,15 @@ function createMemoryVeriProStore() {
       };
       jobs.set(needId, next);
       return clone(next);
+    },
+    async consumeWalletProofJti(jti, expiresAt, nowMs = Date.now()) {
+      for (const [k, exp] of walletProofUses) if (Date.parse(exp) <= nowMs) walletProofUses.delete(k);
+      if (walletProofUses.has(jti)) return false;
+      walletProofUses.set(jti, expiresAt);
+      return true;
+    },
+    async releaseWalletProofJti(jti) {
+      walletProofUses.delete(jti);
     },
   };
 }
@@ -986,6 +996,18 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         [needId, jobStatus, ts],
       );
       return res.rows[0] ? jobFromRow(res.rows[0]) : null;
+    },
+
+    async consumeWalletProofJti(jti, expiresAt, nowMs = Date.now()) {
+      await db().query('DELETE FROM veripro_wallet_proof_uses WHERE expires_at <= $1', [new Date(nowMs)]);
+      const res = await db().query(
+        'INSERT INTO veripro_wallet_proof_uses (jti, expires_at) VALUES ($1, $2) ON CONFLICT (jti) DO NOTHING RETURNING jti',
+        [jti, new Date(expiresAt)],
+      );
+      return res.rows.length === 1;
+    },
+    async releaseWalletProofJti(jti) {
+      await db().query('DELETE FROM veripro_wallet_proof_uses WHERE jti = $1', [jti]);
     },
 
     async close() {

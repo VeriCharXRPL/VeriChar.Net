@@ -125,6 +125,8 @@ export interface ClientOptions {
   /** VeriChar account session (vcas_...): passcode + 2-step, sent as X-VeriChar-Account-Session on proof start. */
   getAccountToken?: () => string | null;
   timeoutMs?: number;
+  /** Signs a DPoP-style device proof with this phone's P-256 key, binding Xaman sign-in and registration to this phone. */
+  signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string }) => Promise<string>;
 }
 
 export function createVeriProClient(opts: ClientOptions) {
@@ -152,6 +154,16 @@ export function createVeriProClient(opts: ClientOptions) {
       const a = opts.getAccountToken ? opts.getAccountToken() : null;
       if (a && ACCOUNT.test(a)) headers['x-verichar-account-session'] = a;
     }
+    const m0 = method.toUpperCase();
+    const deviceBound = (m0 === 'POST' && (path === '/v1/veripro/auth/xaman/start' || new RegExp('^/v1/veripro/auth/xaman/' + U + '$', 'i').test(path)))
+      || (m0 === 'POST' && path === '/v1/veripro/members' && !!body && typeof body === 'object' && typeof (body as { walletProofToken?: unknown }).walletProofToken === 'string');
+    if (deviceBound && opts.signDeviceProof) {
+      try {
+        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method: m0, path, apiOrigin: base });
+      } catch {
+        throw new ApiError(0, 'network');
+      }
+    }
     const qs = query && Object.keys(query).length ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
     const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs ?? 15_000) : undefined;
@@ -176,9 +188,27 @@ export function createVeriProClient(opts: ClientOptions) {
     status: async () => (await call<{ network: string; gate: { allowed: boolean; reason: string }; tradeCategories: string[]; memberRoles: string[]; shippingTiers: unknown }>('GET', '/v1/veripro/status')).json,
     xamanStart: async () => (await call<XamanStart>('POST', '/v1/veripro/auth/xaman/start', { client: 'veripro-mobile' })).json,
     xamanPoll: async (requestId: string, requestSecret: string) => {
-      const r = await call<{ status?: string; session?: VeriProSession; member?: VeriProMember }>('POST', '/v1/veripro/auth/xaman/' + requestId, { requestSecret });
-      if (r.status === 202 || r.json?.status === 'pending') return { pending: true as const };
-      return { pending: false as const, session: r.json.session, member: r.json.member };
+      try {
+        const r = await call<{ status?: string; session?: VeriProSession; member?: VeriProMember }>('POST', '/v1/veripro/auth/xaman/' + requestId, { requestSecret });
+        if (r.status === 202 || r.json?.status === 'pending') return { pending: true as const };
+        return { pending: false as const, session: r.json.session, member: r.json.member };
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 403 && e.code === 'wallet_not_linked') {
+          const body = e.body as { registration?: { xrplAddress?: string; walletProofToken?: string; expiresAt?: string } } | null;
+          if (body?.registration?.xrplAddress && body?.registration?.walletProofToken) {
+            return {
+              pending: false as const,
+              needsRegistration: true as const,
+              registration: {
+                xrplAddress: body.registration.xrplAddress,
+                walletProofToken: body.registration.walletProofToken,
+                expiresAt: body.registration.expiresAt ?? '',
+              },
+            };
+          }
+        }
+        throw e;
+      }
     },
     logout: async () => (await call<{ signedOut: true }>('POST', '/v1/veripro/auth/logout', {}, undefined, true)).json,
     register: async (body: RegisterBody) => (await call<{ member: VeriProMember; emailVerification: { delivery: string; expiresAt: string; testChallengeToken?: string } }>('POST', '/v1/veripro/members', body)).json,
