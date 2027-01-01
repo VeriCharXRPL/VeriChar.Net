@@ -21,6 +21,8 @@ function between(startText, endText) {
   return source.slice(start, end);
 }
 
+const sharedWindow = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'verichar-safe-url.js'), 'utf8'), { window: sharedWindow, URL });
 const keyDeclaration = /^  const XAMAN_KEY = .*;$/m.exec(source)[0];
 const XAMAN_KEY = 'verichar.xamanSignIn.v1';
 const ID = '11111111-2222-4333-8444-555555555555';
@@ -187,6 +189,7 @@ async function load({ returned = ID, stored = null, responses = [201], serverExp
     between('  function signedIn(', '  const isEmailSession'),
     boot,
   ].join('\n');
+  sandbox.safeXamanUrl = sharedWindow.VeriCharSafeUrl.safeXamanUrl;
   vm.runInNewContext(code, sandbox, { filename: 'web/charity.html' }).catch?.((e) => errors.push(e));
 
   const flush = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };

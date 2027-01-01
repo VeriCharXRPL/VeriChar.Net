@@ -526,9 +526,11 @@ textarea{min-height:74px;resize:vertical}
 </div>
 
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
+<script src="/assets/verichar-safe-url.js" integrity="sha384-prw8Cfe2h7JV3z68O5LAiDUyTy/w2yj93gqiMExPqE18cGjNn7XklWYC8R6Vvyre"></script>
 <script id="vc-veripro">
 (function () {
   'use strict';
+  var safeXamanUrl = window.VeriCharSafeUrl.safeXamanUrl;
   var API = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : 'https://api.verichar.net';
   var TABS = ['overview', 'jobs', 'post', 'earnings', 'auth', 'proof', 'confidentiality'];
   var currentTab = 'overview';
@@ -1625,10 +1627,12 @@ textarea{min-height:74px;resize:vertical}
   }
 
   function watchXaman(current, websocketUrl) {
-    if (current.qrUrl) $('vpXamanQr').src = current.qrUrl;
-    $('vpXamanQr').hidden = !current.qrUrl;
-    if (current.signUrl) $('vpXamanOpen').href = current.signUrl;
-    $('vpXamanOpen').hidden = !current.signUrl;
+    var qrUrl = safeXamanUrl(current.qrUrl);
+    var signUrl = safeXamanUrl(current.signUrl);
+    if (qrUrl) $('vpXamanQr').src = qrUrl; else $('vpXamanQr').removeAttribute('src');
+    $('vpXamanQr').hidden = !qrUrl;
+    if (signUrl) $('vpXamanOpen').href = signUrl; else $('vpXamanOpen').removeAttribute('href');
+    $('vpXamanOpen').hidden = !signUrl;
     $('vpXamanStartRow').hidden = true;
     $('vpXamanWait').hidden = false;
     if (state.xamanSocket) { try { state.xamanSocket.close(); } catch (e) { /* ignore */ } }

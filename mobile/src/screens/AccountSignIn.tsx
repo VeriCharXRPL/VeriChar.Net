@@ -283,7 +283,7 @@ export function AccountSignIn({
           {enrollBy === 'app' ? (
             enroll && enroll.kind === 'totp' ? (
               <>
-                <Button label="Open my authenticator app" kind="ghost" subtle onPress={() => { void Linking.openURL(enroll.uri); }} />
+                <Button label="Open my authenticator app" kind="ghost" subtle onPress={() => { if (typeof enroll.uri === 'string' && /^otpauth:\/\/totp\//i.test(enroll.uri)) void Linking.openURL(enroll.uri); }} />
                 <Body muted>{'Or type this setup key in the app: ' + enroll.key}</Body>
                 {codeField('6-digit code from the app')}
               </>

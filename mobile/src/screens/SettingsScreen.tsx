@@ -843,7 +843,7 @@ export function SettingsScreen({
             {enrollBy === 'app' ? (
               enroll && enroll.kind === 'totp' ? (
                 <PrivateSecretBlock id="settings-totp-key">
-                  <Button label="Open my authenticator app" kind="ghost" onPress={() => { void Linking.openURL(enroll.uri); }} />
+                  <Button label="Open my authenticator app" kind="ghost" onPress={() => { if (typeof enroll.uri === 'string' && /^otpauth:\/\/totp\//i.test(enroll.uri)) void Linking.openURL(enroll.uri); }} />
                   <Body muted>{'Or type this setup key in the app: ' + enroll.key}</Body>
                   <Field label="6-digit code from the app" value={code} onChangeText={setCode} autoComplete="one-time-code" textContentType="oneTimeCode" keyboardType="number-pad" maxLength={6} />
                 </PrivateSecretBlock>

@@ -433,7 +433,7 @@
     if (via && r.body.xaman) rememberXaman({ kind: which, challengeId: r.body.challengeId, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman(which === 'reset' ? 'reset' : 'signin');
     show('#signinManual', !via); show('#signinXaman', Boolean(via));
-    if (via) { $('#xamanLink').href = r.body.xaman.signUrl; $('#xamanQr').src = r.body.xaman.qrUrl; watchAccountXaman(r.body.xaman.websocketUrl, () => finishSignin(challenge && challenge.requestSecret ? { requestSecret: challenge.requestSecret } : {})); }
+    if (via) { showXamanLinks('#xamanLink', '#xamanQr', r.body.xaman); watchAccountXaman(r.body.xaman.websocketUrl, () => finishSignin(challenge && challenge.requestSecret ? { requestSecret: challenge.requestSecret } : {})); }
     else $('#signMessage').textContent = r.body.messageHex;
     return say('#signinMsg', 'ok', (which === 'reset' ? 'Reset: ' : '') + (via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.'));
   }
@@ -1325,7 +1325,7 @@
     if (via && r.body.xaman) rememberXaman({ kind: 'link', challengeId: r.body.challengeId, accountId: status && status.account ? status.account.id : null, address: via ? null : address, expiresAt: r.body.expiresAt, signUrl: r.body.xaman.signUrl, qrUrl: r.body.xaman.qrUrl });
     else forgetXaman('link');
     show('#linkManual', !via); show('#linkXaman', Boolean(via));
-    if (via) { $('#linkXamanLink').href = r.body.xaman.signUrl; $('#linkQr').src = r.body.xaman.qrUrl; watchAccountXaman(r.body.xaman.websocketUrl, () => finishLink(linkChallenge && linkChallenge.requestSecret ? { requestSecret: linkChallenge.requestSecret } : {})); }
+    if (via) { showXamanLinks('#linkXamanLink', '#linkQr', r.body.xaman); watchAccountXaman(r.body.xaman.websocketUrl, () => finishLink(linkChallenge && linkChallenge.requestSecret ? { requestSecret: linkChallenge.requestSecret } : {})); }
     else $('#linkMessage').textContent = r.body.messageHex;
     return say('#linkMsg', 'ok', via ? 'Confirm in Xaman (a sign request, not a payment), then tap “I’ve signed”.' : 'Sign the hex message below with this wallet, then paste the public key and signature.');
   });
@@ -1371,10 +1371,18 @@
     if (typeof u !== 'string') return null;
     try {
       const parsed = new URL(u);
-      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app')) return null;
+      if (parsed.protocol !== 'https:' || (parsed.hostname !== 'xumm.app' && parsed.hostname !== 'xaman.app') || parsed.username || parsed.password || parsed.port) return null;
       return parsed.href;
     } catch (e) { return null; }
   };
+  function showXamanLinks(linkSelector, qrSelector, xaman) {
+    const link = $(linkSelector); const qr = $(qrSelector);
+    const signUrl = safeXamanUrl(xaman && xaman.signUrl); const qrUrl = safeXamanUrl(xaman && xaman.qrUrl);
+    if (signUrl) link.href = signUrl; else link.removeAttribute('href');
+    link.hidden = !signUrl;
+    if (qrUrl) qr.src = qrUrl; else qr.removeAttribute('src');
+    qr.hidden = !qrUrl;
+  }
   function readPendingXaman() {
     let p = null;
     try { p = JSON.parse(localStorage.getItem(PENDING_XAMAN_KEY) || 'null'); } catch (e) { p = null; }

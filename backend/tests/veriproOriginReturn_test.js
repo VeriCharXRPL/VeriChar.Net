@@ -96,6 +96,7 @@ function openPage(f, browser, url = 'https://verichar.net/veripro') {
         id, value: '', hidden: false, textContent: '', className: '', style: {}, dataset: {}, children: [], listeners: {},
         addEventListener(type, fn) { this.listeners[type] = fn; },
         setAttribute() {}, getAttribute() { return null; },
+        removeAttribute(k) { delete this[k]; },
         appendChild(c) { this.children.push(c); return c; },
         reset() {},
       });
@@ -137,9 +138,12 @@ function openPage(f, browser, url = 'https://verichar.net/veripro') {
           browser.offline = false;
           throw new Error('offline');
         }
-        const res = await fetch(f.base + u.pathname + u.search, { method: opts.method, headers, body: opts.body });
+        let res = await fetch(f.base + u.pathname + u.search, { method: opts.method, headers, body: opts.body });
         for (const c of res.headers.getSetCookie()) {
           if (c.includes('vc_xaman_veripro_signin=')) browser.cookie = /Max-Age=0/.test(c) ? '' : c.split(';')[0];
+        }
+        if (browser.links && res.ok && u.pathname === '/v1/veripro/auth/xaman/start') {
+          res = new Response(JSON.stringify({ ...(await res.json()), ...browser.links }), { status: res.status, headers: { 'content-type': 'application/json' } });
         }
         return res;
       })();
@@ -149,6 +153,7 @@ function openPage(f, browser, url = 'https://verichar.net/veripro') {
     },
   };
   sandbox.window = sandbox;
+  sandbox.window.VeriCharSafeUrl = require('./helpers/safeUrl');
   vm.runInNewContext(script, sandbox);
   const settle = async () => {
     for (let i = 0; i < 5; i++) {
@@ -218,6 +223,53 @@ describe('VeriPro sign-in returns and origin checks', () => {
     assert.equal(returned.el('vpXamanMsg').textContent, 'Signed in with Xaman as Return Test Supplies.');
     assert.equal(browser.cookie, '');
     assert.equal(returned.storage.size, 0);
+  });
+
+  it('renders only checked Xaman links and QR codes when starting or restoring sign-in', async (t) => {
+    const f = await fixture(t);
+    const browser = { cookie: '' };
+    const goodSign = 'https://xumm.app/sign/abc';
+    const goodQr = 'https://xaman.app/sign/abc_q.png';
+    const bad = [
+      'javascript:void(0)', 'data:image/png;base64,AAAA', 'http://xumm.app/sign/abc',
+      'https://xumm.app.example.com/sign/abc', 'https://user:pass@xumm.app/sign/abc',
+      'https://user@xaman.app/sign/abc', 'https://:pass@xumm.app/sign/abc',
+      'https://xumm.app:8443/sign/abc', 'https://xaman.app:80/sign/abc',
+    ];
+    const check = (page, sign, qr) => {
+      const link = page.el('vpXamanOpen');
+      const image = page.el('vpXamanQr');
+      assert.equal(link.href || '', sign || '', page.el('vpXamanMsg').textContent);
+      assert.equal(image.src || '', qr || '');
+      assert.equal(link.hidden, !sign);
+      assert.equal(image.hidden, !qr);
+      assert.equal(page.el('vpXamanWait').hidden, false);
+    };
+    const page = openPage(f, browser);
+    await page.settle();
+    const cases = [[goodSign, goodQr, goodSign, goodQr]];
+    cases.push([bad[0], goodQr, '', goodQr]);
+    cases.push([goodSign, bad[0], goodSign, '']);
+    for (const url of bad) cases.push([url, url, '', '']);
+    for (const [sign, qr, expectedSign, expectedQr] of cases) {
+      await page.click('vpXamanCancel');
+      page.el('vpXamanOpen').href = goodSign;
+      page.el('vpXamanQr').src = goodQr;
+      browser.links = { signUrl: sign, qrUrl: qr };
+      await page.click('vpXamanStart');
+      check(page, expectedSign, expectedQr);
+    }
+
+    await page.click('vpXamanCancel');
+    browser.links = null;
+    await page.click('vpXamanStart');
+    const created = f.xaman.last();
+    const returned = openPage(f, browser, created.body.options.return_url.web);
+    await returned.settle();
+    check(returned, '', '');
+    f.xaman.sign(created.uuid, f.wallet);
+    await returned.click('vpXamanCheck');
+    assert.equal(returned.el('vpXamanMsg').textContent, 'Signed in with Xaman as Return Test Supplies.');
   });
 
   it('requires CSRF and an allowed origin for VeriNow cookie writes', async (t) => {
