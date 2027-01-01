@@ -390,4 +390,23 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     assert.equal(again.status, 202, JSON.stringify(again.body));
     assert.equal(again.body.state, 'waiting_for_ledger');
   });
+
+  it('enterprise start uses the cached ledger index when the current index cannot be read', async () => {
+    const original = ledger.validatedLedgerIndex;
+    try {
+      const need = await publishNeed();
+      const first = await startGrant(ent.token, need);
+      assert.equal(first.status, 201, JSON.stringify(first.body));
+      const cachedIndex = (await donorStore.getRequest(first.body.grant.id)).startLedgerIndex;
+      assert.equal(cachedIndex, ledger.ledgerIndex);
+
+      ledger.validatedLedgerIndex = async () => { throw new Error('down'); };
+      const secondNeed = await publishNeed();
+      const cached = await startGrant(ent.token, secondNeed);
+      assert.equal(cached.status, 201, JSON.stringify(cached.body));
+      assert.ok(Number.isInteger((await donorStore.getRequest(cached.body.grant.id)).startLedgerIndex));
+    } finally {
+      ledger.validatedLedgerIndex = original;
+    }
+  });
 });

@@ -205,10 +205,6 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const r = requests.get(id);
       if (r) r.lastCheckedAt = iso(nowMs);
     },
-    async noteStartLedger(id, ledgerIndex) {
-      const r = requests.get(id);
-      if (r && r.startLedgerIndex == null && Number.isInteger(ledgerIndex)) r.startLedgerIndex = ledgerIndex;
-    },
     async withReconcileLock(fn) {
       return fn();
     },
@@ -494,10 +490,6 @@ function createPgDonorStore({ pool } = {}) {
     },
     async markChecked(id, nowMs = Date.now()) {
       await getPool().query('UPDATE donor_gift_requests SET last_checked_at = $2 WHERE id = $1', [id, iso(nowMs)]);
-    },
-    async noteStartLedger(id, ledgerIndex) {
-      if (!Number.isInteger(ledgerIndex)) return;
-      await getPool().query('UPDATE donor_gift_requests SET start_ledger_index = COALESCE(start_ledger_index, $2) WHERE id = $1', [id, ledgerIndex]);
     },
     async withReconcileLock(fn) {
       const client = await getPool().connect();

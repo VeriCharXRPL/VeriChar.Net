@@ -349,10 +349,47 @@ async function historyCovers(client, fromIndex) {
 }
 
 function createDeliveryLedger({ openClient }) {
+  let lastKnown = null;
+  function remember(value) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return;
+    const index = Number(value);
+    if (Number.isSafeInteger(index) && index >= 1 && (lastKnown === null || index > lastKnown)) lastKnown = index;
+  }
+  function observe(req, response) {
+    const r = response && response.result;
+    if (!r || r.error || r.status === 'error') return;
+    if (req && req.command === 'server_info') {
+      remember(r.info && r.info.validated_ledger && r.info.validated_ledger.seq);
+      return;
+    }
+    const requestedValidated = req && req.ledger_index === 'validated';
+    if (r.validated === true || (requestedValidated && r.validated !== false)) {
+      remember(r.ledger_index ?? (r.ledger && r.ledger.ledger_index));
+    }
+    if (req && req.command === 'account_tx' && Array.isArray(r.transactions)) {
+      for (const entry of r.transactions) {
+        const tx = entry && (entry.tx_json ? entry : (entry.tx || entry));
+        if (entry && entry.validated === true) remember(entry.ledger_index ?? (tx && tx.ledger_index));
+      }
+    }
+  }
   async function withClient(fn) {
     const client = await openClient();
     try {
-      return await fn(client);
+      const observed = new Proxy(client, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target);
+          if (prop === 'request' && typeof value === 'function') {
+            return async (req, ...rest) => {
+              const response = await value.call(target, req, ...rest);
+              try { observe(req, response); } catch { /* a cache miss does not change the read */ }
+              return response;
+            };
+          }
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      return await fn(observed);
     } finally {
       if (client.isConnected()) {
         try { await client.disconnect(); } catch { /* closing errors do not change the answer */ }
@@ -364,7 +401,12 @@ function createDeliveryLedger({ openClient }) {
     listEscrowsTo: (destination, opts) => withClient((c) => listEscrowsTo(c, destination, opts)),
     findEscrowOutcome: (q) => withClient((c) => findEscrowOutcome(c, q)),
     validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
-    validatedLedgerIndex: () => withClient((c) => validatedLedgerIndex(c)),
+    validatedLedgerIndex: () => withClient(async (c) => {
+      const index = await validatedLedgerIndex(c);
+      remember(index);
+      return index;
+    }),
+    lastKnownValidatedLedgerIndex: () => lastKnown,
     validatedAccountSequence: (account) => withClient((c) => validatedAccountSequence(c, account)),
     historyCovers: (fromIndex) => withClient((c) => historyCovers(c, fromIndex)),
     ticketExists: (account, ticketSequence) => withClient((c) => ticketExists(c, account, ticketSequence)),

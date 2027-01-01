@@ -37,6 +37,28 @@ const xrpl = require('xrpl');
 
 class LedgerUnavailable extends Error {}
 
+// Last validated ledger index seen by this server, per ledger. Any earlier validated index
+// is at or below the index at which a new gift is created and signed.
+const knownLedgerIndexes = new WeakMap();
+const validLedgerIndex = (index) => Number.isSafeInteger(index) && index >= 1;
+
+async function startLedgerIndex(ledger) {
+  if (!ledger) return null;
+  let index = null;
+  if (typeof ledger.validatedLedgerIndex === 'function') {
+    try { index = await ledger.validatedLedgerIndex(); } catch { /* use the cached lower bound */ }
+  }
+  if (validLedgerIndex(index)) {
+    const previous = knownLedgerIndexes.get(ledger);
+    if (!previous || index > previous) knownLedgerIndexes.set(ledger, index);
+    return index;
+  }
+  const cached = [knownLedgerIndexes.get(ledger)];
+  if (typeof ledger.lastKnownValidatedLedgerIndex === 'function') cached.push(ledger.lastKnownValidatedLedgerIndex());
+  const valid = cached.filter(validLedgerIndex);
+  return valid.length ? Math.max(...valid) : null;
+}
+
 function decodeSignedEscrow(hex) {
   if (typeof hex !== 'string' || hex.length < 2 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
   let tx;
@@ -207,6 +229,7 @@ async function prepareNoLls({ donorStore }, reqRecord, found) {
 
 module.exports = {
   LedgerUnavailable,
+  startLedgerIndex,
   tracksLedgerWait,
   ledgerWaitEnded,
   decodeSignedEscrow,

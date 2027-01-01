@@ -27,7 +27,7 @@ const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { verifySignedTxPayload } = require('./xamanSignIn');
-const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
+const { startLedgerIndex, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const { shippingSnapshotOf } = require('./shippingTiers');
@@ -198,7 +198,10 @@ function createEnterpriseGrantRoutes({
       return sendJson(response, 409, { error: err.code || 'cancel_after_exceeds_credential_expiration' });
     }
 
+    const startIndex = await startLedgerIndex(ledger);
+    if (startIndex === null) return sendJson(response, 502, { error: 'testnet_unavailable' });
     const started = await donorStore.startRequest({
+      startLedgerIndex: startIndex,
       id: randomUUID(),
       needId,
       condition,
@@ -216,9 +219,6 @@ function createEnterpriseGrantRoutes({
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
-    if (typeof donorStore.noteStartLedger === 'function' && ledger && typeof ledger.validatedLedgerIndex === 'function') {
-      try { await donorStore.noteStartLedger(started.id, await ledger.validatedLedgerIndex()); } catch { /* coverage recorded later */ }
-    }
     // Same builder as Donate, with the policy's CancelAfter and the company's linked wallet as Account,
     // so only that wallet can sign it.
     const tx = gifts.buildDonorEscrowCreate({

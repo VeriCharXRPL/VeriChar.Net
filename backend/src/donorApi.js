@@ -66,7 +66,7 @@ const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
 const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
-const { LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
+const { startLedgerIndex, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 const { getPreviousApplicationDataKey } = require('./applicationData');
 
@@ -405,8 +405,14 @@ function createDonorRoutes({
         ...(err.requiredSeconds !== undefined ? { requiredSeconds: err.requiredSeconds } : {}),
       });
     }
+    let startIndex = null;
+    if (method === 'xaman') {
+      startIndex = await startLedgerIndex(ledger);
+      if (startIndex === null) return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
     const holdSeconds = method === 'manual' ? MANUAL_RESERVATION_SECONDS : gifts.RESERVATION_SECONDS;
     const started = await donorStore.startRequest({
+      ...(startIndex !== null ? { startLedgerIndex: startIndex } : {}),
       id: randomUUID(),
       needId,
       condition,
@@ -424,7 +430,6 @@ function createDonorRoutes({
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
-    if (method === 'xaman') await noteStartLedger(started.id);
     const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
       { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
@@ -533,15 +538,6 @@ function createDonorRoutes({
       return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
     }
     return rec.expiresAt;
-  }
-
-  async function noteStartLedger(id) {
-    if (!ledger || typeof ledger.validatedLedgerIndex !== 'function' || typeof donorStore.noteStartLedger !== 'function') return;
-    try {
-      await donorStore.noteStartLedger(id, await ledger.validatedLedgerIndex());
-    } catch {
-      // Coverage stays unknown until a later check can record it. Terminal proofs stay pending.
-    }
   }
 
   async function releaseIfSupported(id) {
@@ -1468,8 +1464,14 @@ function createDonorRoutes({
       });
     }
 
+    let startIndex = null;
+    if (method === 'xaman') {
+      startIndex = await startLedgerIndex(ledger);
+      if (startIndex === null) return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
     const holdSeconds = method === 'manual' ? MANUAL_RESERVATION_SECONDS : gifts.RESERVATION_SECONDS;
     const started = await donorStore.startRequest({
+      ...(startIndex !== null ? { startLedgerIndex: startIndex } : {}),
       id: randomUUID(),
       needId: need.id,
       condition,
@@ -1488,7 +1490,6 @@ function createDonorRoutes({
       rolledOverFromEscrowId: escrow.id,
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
-    if (method === 'xaman') await noteStartLedger(started.id);
 
     await deliveryStore.logNeedEvent(need.id, 'escrow_rollover_prepared', account || escrow.owner || 'donor', 'donor', {
       rolledOverFromEscrowId: escrow.id,
