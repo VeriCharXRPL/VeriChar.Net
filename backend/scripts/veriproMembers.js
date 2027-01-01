@@ -5,7 +5,7 @@
  *   node scripts/veriproMembers.js delete <member-id>                     (dry run)
  *   node scripts/veriproMembers.js delete <member-id> --confirm DELETE
  *   node scripts/veriproMembers.js find <wallet-address>
- * Add --production when the target database is production.
+ * Add --production for production or any non-local database.
  */
 
 const { normalizeConfidentialityAddress } = require('../src/proConfidentiality');
@@ -57,11 +57,17 @@ function isProductionDatabase(connectionString, env = process.env) {
   if (!database) database = String(env.PGDATABASE || '').toLowerCase();
   const names = host + '/' + database;
   if (/(^|[^a-z])(prod|production|mainnet|live)([^a-z]|$)/.test(names)) return true;
-  if (env.NODE_ENV === 'production') return true;
-  const local = !host || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host) || host.startsWith('/');
-  if (local) return false;
-  if (/(^|[^a-z])(staging|stage|test|testing|dev|development)([^a-z]|$)/.test(names)) return false;
-  return true;
+  if (env.NODE_ENV === 'production' || env.RENDER) return true;
+  const localHost = (h) => !h || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(h) || h.startsWith('/');
+  // Check every host override the Postgres driver could use.
+  const hosts = [host];
+  try {
+    for (const key of ['host', 'hostaddr']) hosts.push(...url.searchParams.getAll(key).map(decode));
+  } catch {
+    throw new Error('DATABASE_URL must be a valid Postgres connection URL.');
+  }
+  if (env.PGHOSTADDR) hosts.push(String(env.PGHOSTADDR).toLowerCase());
+  return !hosts.every(localHost);
 }
 
 async function run(args, store, log = console.log) {
@@ -70,8 +76,14 @@ async function run(args, store, log = console.log) {
     if (!command.confirm) {
       const preview = await store.previewMemberDeletion(command.id);
       if (!preview) throw new Error('VeriPro member not found.');
+      const name = Array.from(String(preview.member || '').trim());
+      const wallet = String(preview.wallet || '');
       log('Dry run. Nothing was changed.');
-      log(JSON.stringify(preview, null, 2));
+      log(JSON.stringify({
+        ...preview,
+        member: name.length ? name[0] + '.' : '',
+        wallet: wallet.length > 8 ? wallet.slice(0, 4) + '...' + wallet.slice(-4) : '',
+      }, null, 2));
       return;
     }
     const deleted = await store.deleteMember(command.id);
@@ -86,6 +98,12 @@ async function run(args, store, log = console.log) {
 }
 
 async function main(args = process.argv.slice(2)) {
+  if (args.length === 1 && args[0] === '--help') {
+    console.log(USAGE);
+    console.log('Add --production for production or any non-local database.');
+    console.log('For a local database without SSL, set DATABASE_SSL=false.');
+    return;
+  }
   const command = parse(args);
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
   if (isProductionDatabase(process.env.DATABASE_URL) && !command.production) {

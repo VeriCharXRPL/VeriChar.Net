@@ -4,7 +4,8 @@
  * Shares device.ts (foreground camera + one foreground location fix), Xaman URL allowlist, hash-only evidence,
  * dollar-first amounts, theme, and kit controls. Zero custody: this app never holds funds, keys, or fulfillments.
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -30,7 +31,12 @@ import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
-import { theme } from '../ui/theme.ts';
+import { entryTheme, theme } from '../ui/theme.ts';
+import { AppLockedContext, LockScreen } from '../screens/LockScreen.tsx';
+import { createAppLock, renderLockGate } from '../auth/appLock.ts';
+import { subscribeCredentialPrompt } from '../auth/credentialOperation.ts';
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
+import { lockVault } from '../crypto/vault.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
 import { sessions } from '../state/sessions.ts';
 import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
@@ -58,6 +64,11 @@ import { amountView } from '../ui/money.ts';
 import { PayoutRange } from './PayoutRange.tsx';
 type Tab = 'jobs' | 'post' | 'proof' | 'earnings' | 'account';
 type Msg = { kind: 'ok' | 'warn' | 'err' | 'info'; text: string } | null;
+
+function PrivateScreen({ name }: { name: string }) {
+  usePrivateScreen(name);
+  return null;
+}
 
 interface SavedSession { token: string; expiresAt: string; address?: string; memberId?: string; memberRole?: string; organizationName?: string }
 
@@ -107,6 +118,51 @@ export function VeriProApp() {
   }), []);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [bioOk, setBioOk] = useState(false);
+  const [workspaceKey, setWorkspaceKey] = useState(0);
+  const portalSession = useRef<SavedSession | null>(null);
+  const livePortal = () => {
+    const s = portalSession.current;
+    return s && Date.parse(s.expiresAt) > Date.now() ? s : null;
+  };
+  const protectedSession = () => livePortal()?.token ?? sessions.account()?.token ?? null;
+  const sessionIdentity = useRef('');
+  const sessionGeneration = useRef(0);
+  const currentSessionGeneration = () => {
+    const s = livePortal();
+    const identity = s ? 'portal:' + s.token : 'account:' + sessions.accountGeneration();
+    if (identity !== sessionIdentity.current) {
+      sessionIdentity.current = identity;
+      sessionGeneration.current += 1;
+    }
+    return sessionGeneration.current;
+  };
+  const lockActions = useRef<{ verify: () => Promise<void>; expired: () => Promise<void>; signOut: () => Promise<void> } | null>(null);
+  const [appLock] = useState(() => createAppLock({
+    authenticate: (options) => LocalAuthentication.authenticateAsync(options),
+    currentSession: protectedSession,
+    currentSessionGeneration,
+    verifySession: async () => { if (!lockActions.current) throw new Error('not_ready'); await lockActions.current.verify(); },
+    onExpired: async () => { await lockActions.current?.expired(); },
+    onSignOut: async () => { await lockActions.current?.signOut(); },
+  }));
+  const lockState = useSyncExternalStore(appLock.subscribe, appLock.getState, appLock.getState);
+  const locked = lockState.phase === 'starting' || lockState.phase === 'locked';
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      // A proof sign-in can create only a VeriChar account session.
+      if (state === 'background' && appLock.getState().phase === 'signedOut' && protectedSession()) appLock.signedIn();
+      const away = appLock.appState(state);
+      if (state === 'active' && away !== null && away > 60_000) {
+        lockVault();
+        if (protectedSession()) {
+          setTab('jobs');
+          setProofJob(null);
+        }
+      }
+    });
+    const unsubPrompt = subscribeCredentialPrompt(() => { appLock.settlePromptHold(); });
+    return () => { sub.remove(); unsubPrompt(); };
+  }, [appLock]);
   useEffect(() => { void hardware.available().then(setBioOk).catch(() => setBioOk(false)); }, []);
 
   const checkGate = async () => {
@@ -135,12 +191,13 @@ export function VeriProApp() {
     try {
       const raw = await loadItem('vc.portalSession');
       const s = raw ? (JSON.parse(raw) as SavedSession) : null;
-      if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) setSession(s);
+      if (s && Date.parse(s.expiresAt) > Date.now() && /^vcs_[0-9a-f]{64}$/.test(s.token)) { portalSession.current = s; setSession(s); }
       else if (s) {
         await deleteItem('vc.portalSession');
       }
-    } catch { setSession(null); }
+    } catch { portalSession.current = null; setSession(null); }
     await sessions.restore();
+    appLock.restored();
     if (sessions.account()) {
       try {
         const sec = await accountApi.getSession();
@@ -190,9 +247,62 @@ export function VeriProApp() {
   }, [accountApi]);
 
   const saveSession = async (s: SavedSession | null) => {
+    portalSession.current = s;
     setSession(s);
-    if (s) await saveItem('vc.portalSession', JSON.stringify(s));
-    else await deleteItem('vc.portalSession');
+    if (s) {
+      if (!appLock.isBlocked()) appLock.signedIn();
+      await saveItem('vc.portalSession', JSON.stringify(s));
+    } else {
+      await deleteItem('vc.portalSession');
+      if (!protectedSession()) appLock.cleared();
+    }
+  };
+
+  const endLockedSession = async (expired: boolean) => {
+    lockVault();
+    await sessions.clear(expired ? { keepXaman: true } : undefined);
+    await deleteItem('vc.portalSession');
+    portalSession.current = null;
+    setSession(null);
+    setAccountId(null);
+    veriProIdentity.current = { accountId: null, token: '' };
+    setProofJob(null);
+    setTab('jobs');
+    setWorkspaceKey((k) => k + 1);
+    if (expired) appLock.cleared();
+  };
+  lockActions.current = {
+    verify: async () => {
+      const s = livePortal();
+      if (s) {
+        const client = createVeriProClient({ config, fetchImpl, getSessionToken: () => s.token });
+        try {
+          if (s.memberId) {
+            const result = await client.getMember(s.memberId);
+            if (!result?.member || result.member.id !== s.memberId) throw new ApiError(401, 'unauthorized');
+          } else {
+            await client.confidentiality();
+          }
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) throw new ApiError(401, 'unauthorized');
+          throw e;
+        }
+      } else if (sessions.account()) {
+        await accountApi.getSession();
+      } else {
+        throw new ApiError(401, 'unauthorized');
+      }
+    },
+    expired: () => endLockedSession(true),
+    signOut: async () => {
+      const s = portalSession.current;
+      const client = s ? createVeriProClient({ config, fetchImpl, getSessionToken: () => s.token }) : null;
+      await Promise.allSettled([
+        client ? client.logout() : null,
+        sessions.account() ? accountApi.logout() : null,
+      ]);
+      await endLockedSession(false);
+    },
   };
 
   if (!fontsLoaded || !boot || (boot.ok && gate === 'checking')) {
@@ -213,7 +323,16 @@ export function VeriProApp() {
 
   const signedIn = !!session?.memberId;
   return (
+    <AppLockedContext.Provider value={locked}>
     <SignerProvider api={accountApi} accountId={accountId} role="vendor" loadIdentity={loadVeriProIdentity} recoverSession={{ isAuthenticated: () => !!sessions.account(), onSignInRequired: () => { setProofSignIn((n) => n + 1); setTab('proof'); } }} hardware={bioOk ? hardware : null}>
+    <View
+      key={workspaceKey}
+      style={st.root}
+      pointerEvents={locked || appLock.isBlocked() ? 'none' : 'auto'}
+      accessibilityElementsHidden={locked || appLock.isBlocked()}
+      importantForAccessibility={locked || appLock.isBlocked() ? 'no-hide-descendants' : 'auto'}
+    >
+    {renderLockGate(appLock, 'veripro', () => (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
       <View style={st.header}>
@@ -240,7 +359,15 @@ export function VeriProApp() {
         ))}
       </View>
     </SafeAreaView>
+    ))}
+    </View>
+    {locked || appLock.isBlocked() ? (
+      <View style={st.lockCover} pointerEvents="auto" accessibilityViewIsModal>
+        {lockState.phase === 'locked' ? <LockScreen lock={appLock} state={lockState} /> : null}
+      </View>
+    ) : null}
     </SignerProvider>
+    </AppLockedContext.Provider>
   );
 }
 
@@ -359,6 +486,8 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {jobs.some((job) => !job.preview && session?.memberId && (job.posterMemberId === session.memberId || job.acceptedProId === session.memberId))
+        ? <PrivateScreen name="veripro-accepted-jobs" /> : null}
       <Title>Open jobs</Title>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
@@ -452,6 +581,7 @@ function PostTab({ api, session, onNeedSignIn }: { api: Api; session: SavedSessi
 }
 
 function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest = 0 }: { api: Api; accountApi: ApiClient; session: SavedSession | null; focusId: string | null; onAccount: (id: string) => void; signInRequest?: number }) {
+  usePrivateScreen('veripro-proof');
   const [jobs, setJobs] = useState<VeriProJob[]>([]);
   const [memberStatusMessage, setMemberStatusMessage] = useState('');
   const [selected, setSelected] = useState<string | null>(focusId);
@@ -673,6 +803,7 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
       ))}
       {acceptedDetail ? (
         <View style={{ gap: 4 }}>
+          <PrivateScreen name="veripro-accepted-job" />
           {acceptedDetail.posterOrganization ? <Text style={st.cardTitle}>{acceptedDetail.posterOrganization}</Text> : null}
           {acceptedDetail.jurisdiction ? <Body>{acceptedDetail.jurisdiction}</Body> : null}
           {acceptedDetail.postalCode && !String(acceptedDetail.jurisdiction || '').includes(acceptedDetail.postalCode)
@@ -984,6 +1115,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   return (
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
+      {active !== false ? <PrivateScreen name="veripro-signin" /> : null}
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
@@ -1047,6 +1179,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
+  lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
   brandWrap: { flex: 1, minWidth: 0, paddingRight: 4 },
   brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, lineHeight: 24, includeFontPadding: false, paddingRight: 4 },

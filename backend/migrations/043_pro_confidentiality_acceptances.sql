@@ -15,6 +15,15 @@ CREATE TABLE IF NOT EXISTS pro_confidentiality_acceptances (
 ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint TEXT;
 ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint_key_id TEXT;
 ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                  WHERE attrelid = 'pro_confidentiality_acceptances'::regclass
+                    AND attname = 'scrubbed_at' AND NOT attisdropped) THEN
+    ALTER TABLE pro_confidentiality_acceptances ADD COLUMN scrubbed_at TIMESTAMPTZ;
+  END IF;
+END
+$$;
 
 DO $$
 BEGIN
@@ -100,7 +109,7 @@ END
 $$;
 
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_write_once() RETURNS trigger AS $$
-DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'platform', 'account_fingerprint', 'account_fingerprint_key_id'];
+DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'platform', 'account_fingerprint', 'account_fingerprint_key_id', 'scrubbed_at'];
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF OLD.member_id IS NOT NULL
@@ -117,8 +126,18 @@ BEGIN
        AND NEW.account_fingerprint ~ '^[0-9a-f]{128}$'
        AND NEW.account_fingerprint_key_id IS NOT NULL
        AND NEW.account_fingerprint_key_id ~ '^[0-9a-f]{16}$'
+       AND OLD.scrubbed_at IS NULL
        AND (to_jsonb(NEW) - scrubbed_columns) = (to_jsonb(OLD) - scrubbed_columns) THEN
+      NEW.scrubbed_at := NOW();
       RETURN NEW;
+    END IF;
+  ELSIF TG_OP = 'DELETE' THEN
+    IF OLD.account_fingerprint IS NOT NULL
+       AND OLD.member_id IS NULL
+       AND OLD.account IS NULL
+       AND OLD.scrubbed_at IS NOT NULL
+       AND OLD.scrubbed_at < NOW() - INTERVAL '7 years' THEN
+      RETURN OLD;
     END IF;
   END IF;
   RAISE EXCEPTION 'a confidentiality acceptance cannot be changed or removed' USING ERRCODE = 'check_violation';
@@ -149,7 +168,7 @@ $$;
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_insert() RETURNS trigger AS $$
 BEGIN
   PERFORM 1 FROM veripro_members WHERE id = NEW.member_id AND deleted_at IS NULL FOR SHARE;
-  IF NOT FOUND OR NEW.account_fingerprint IS NOT NULL OR NEW.account_fingerprint_key_id IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL OR NEW.platform IS NULL THEN
+  IF NOT FOUND OR NEW.scrubbed_at IS NOT NULL OR NEW.account_fingerprint IS NOT NULL OR NEW.account_fingerprint_key_id IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL OR NEW.platform IS NULL THEN
     RAISE EXCEPTION 'a confidentiality acceptance requires an existing member' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -243,6 +262,47 @@ BEGIN
       DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
       EXECUTE FUNCTION pro_confidentiality_check_member_deletion();
+  END IF;
+END
+$$;
+
+-- Fingerprints are kept for seven years after the member is deleted.
+-- Records scrubbed before this timestamp existed start their retention period now.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pro_confidentiality_acceptances
+              WHERE account_fingerprint IS NOT NULL AND scrubbed_at IS NULL) THEN
+    ALTER TABLE pro_confidentiality_acceptances DISABLE TRIGGER pro_confidentiality_acceptances_write_once;
+    UPDATE pro_confidentiality_acceptances SET scrubbed_at = NOW()
+     WHERE account_fingerprint IS NOT NULL AND scrubbed_at IS NULL;
+    ALTER TABLE pro_confidentiality_acceptances ENABLE TRIGGER pro_confidentiality_acceptances_write_once;
+  END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS pro_confidentiality_acceptances_scrubbed_at_idx
+  ON pro_confidentiality_acceptances (scrubbed_at) WHERE scrubbed_at IS NOT NULL;
+
+-- A session cannot be created for a deleted VeriPro member, including while deletion is running.
+CREATE OR REPLACE FUNCTION charity_sessions_veripro_member() RETURNS trigger AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM applications a WHERE a.id = NEW.application_id AND a.kind = 'veripro_member') THEN
+    PERFORM 1 FROM veripro_members m
+      WHERE m.application_id = NEW.application_id AND m.deleted_at IS NULL
+      FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'a VeriPro session requires an existing member' USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgrelid = 'charity_sessions'::regclass
+                    AND tgname = 'charity_sessions_veripro_member') THEN
+    CREATE TRIGGER charity_sessions_veripro_member BEFORE INSERT ON charity_sessions
+      FOR EACH ROW EXECUTE FUNCTION charity_sessions_veripro_member();
   END IF;
 END
 $$;

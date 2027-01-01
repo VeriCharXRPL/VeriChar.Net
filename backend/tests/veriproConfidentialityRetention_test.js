@@ -105,7 +105,9 @@ for (const [mode, pgUrl] of modes) {
         const found = await c.veriproStore.findDeletedConfidentialityAcceptances(pro.address);
         assert.equal(found.length, 1);
         const sort = (r) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)));
-        assert.deepEqual(sort(found[0]), sort({
+        const { scrubbedAt, ...retained } = found[0];
+        if (!c.pool) assert.ok(Number.isFinite(Date.parse(scrubbedAt)));
+        assert.deepEqual(sort(retained), sort({
           memberId: null, account: null, accountFingerprint: fp,
           accountFingerprintKeyId: require('../src/sealedRecordKey').sealedKeyId(Buffer.from(process.env.APPLICATION_DATA_KEY, 'hex')).toString('hex'),
           version: before.version, textSha256: before.textSha256, text: null,
@@ -122,7 +124,7 @@ for (const [mode, pgUrl] of modes) {
           assert.equal(rows[0].accepted_text, null);
           assert.equal(rows[0].platform, null);
           assert.deepEqual(Object.entries(rows[0]).filter(([, v]) => v !== null).map(([k]) => k).sort(),
-            ['accepted_at', 'account_fingerprint', 'account_fingerprint_key_id', 'text_sha256', 'version']);
+            ['accepted_at', 'account_fingerprint', 'account_fingerprint_key_id', 'scrubbed_at', 'text_sha256', 'version']);
           const all = JSON.stringify((await c.pool.query('SELECT * FROM pro_confidentiality_acceptances')).rows);
           assert.equal(all.includes(pro.address), false);
           assert.equal(all.includes(pro.id), false);

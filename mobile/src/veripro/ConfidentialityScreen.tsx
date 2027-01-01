@@ -1,3 +1,4 @@
+import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, BackHandler, Platform, ScrollView, Text, View } from 'react-native';
 import { ApiError } from '../api/client.ts';
@@ -19,6 +20,7 @@ const transient = (e: unknown) => !(e instanceof ApiError)
 export function ConfidentialityScreen({ api, readOnly = false, onAgree, onCancel }: {
   api: Api; readOnly?: boolean; onAgree: () => void; onCancel: () => void;
 }) {
+  usePrivateScreen('veripro-confidentiality');
   const [current, setCurrent] = useState<ConfidentialityDocument | null>(null);
   const [shown, setShown] = useState<string>(CONFIDENTIALITY_AGREEMENT.text);
   const [error, setError] = useState(false);

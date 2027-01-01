@@ -144,6 +144,9 @@ function createMemoryDeliveryStore({ now = Date.now } = {}) {
       log(record.needId, 'escrow_linked', record.owner, 'ledger', { escrowId: record.id, txHash: record.createTxHash, destinationTag: stored.destinationTag, matchMethod: stored.matchMethod }, nowMs);
       return clone(stored);
     },
+    fundedEscrows() {
+      return [...escrows.values()].filter((e) => e.status === 'funded').map(clone);
+    },
     hasEscrowsForNeed(needId) {
       for (const e of escrows.values()) if (e.needId === needId) return true;
       return false;

@@ -171,6 +171,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
   const xamanRequests = new Map();
   const emailCodes = new Map();
   const fundingSources = {};
+  let sessionGuard = null;
   const clone = (r) => ({ ...r });
   function memoryFunding(id) {
     return Boolean(
@@ -183,10 +184,28 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     return record.status === 'open' && Date.parse(record.listingExpiresAt) > nowMs;
   }
 
+  function releaseMemoryClaim(id, { memberId = null, applicationId = null, deletedMember = false }, actor, nowMs = now()) {
+    const { account, method } = actorOf(actor);
+    const n = needs.get(id);
+    if (!n) return null;
+    const denied = deletedMember ? null : releaseDenial({
+      claimedByMemberId: n.claimedByMemberId, vendorAddress: n.vendorAddress, applicationId: n.applicationId,
+    }, { memberId, applicationId });
+    if (denied) return denied;
+    if (memoryFunding(id)) return { conflict: 'need_reserved', status: n.status };
+    if (fundingSources.donorStore) fundingSources.donorStore.removeUnfundedVendorReleaseKey(id);
+    const at = iso(nowMs);
+    Object.assign(n, { vendorName: null, vendorAddress: null, claimedByMemberId: null, claimedAt: null, updatedAt: at });
+    delete n.claimedArea;
+    events.push({ needId: id, action: 'claim_released', actor: account, method, at });
+    return clone(n);
+  }
+
   return {
     kind: 'memory',
     async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet' }) {
       const nowMs = now();
+      if (sessionGuard && !sessionGuard(applicationId)) throw new Error('member_not_found');
       for (const [hash, s] of sessions) if (Date.parse(s.expiresAt) < nowMs) sessions.delete(hash);
       if (sessions.has(tokenHash)) throw new Error('session already exists');
       if (!['wallet', 'email'].includes(authMethod)) throw new Error('invalid auth method');
@@ -256,21 +275,54 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       events.push({ needId: id, action: 'claimed', actor: account, method, at });
       return clone(existing);
     },
-    async releaseClaim(id, { memberId = null, applicationId = null }, actor, nowMs = now()) {
-      const { account, method } = actorOf(actor);
-      const n = needs.get(id);
-      if (!n) return null;
-      const denied = releaseDenial({
-        claimedByMemberId: n.claimedByMemberId, vendorAddress: n.vendorAddress, applicationId: n.applicationId,
-      }, { memberId, applicationId });
-      if (denied) return denied;
-      if (memoryFunding(id)) return { conflict: 'need_reserved', status: n.status };
-      if (fundingSources.donorStore) fundingSources.donorStore.removeUnfundedVendorReleaseKey(id);
-      const at = iso(nowMs);
-      Object.assign(n, { vendorName: null, vendorAddress: null, claimedByMemberId: null, claimedAt: null, updatedAt: at });
-      delete n.claimedArea;
-      events.push({ needId: id, action: 'claim_released', actor: account, method, at });
-      return clone(n);
+    async releaseClaim(id, options = {}, actor, nowMs = now()) {
+      return releaseMemoryClaim(id, options, actor, nowMs);
+    },
+    releaseDeletedMemberClaims(id, addresses, jobs) {
+      const matches = (value) => Boolean(value && addresses.includes(value));
+      const released = [];
+      for (const n of needs.values()) {
+        const job = jobs.get(n.id);
+        const claimed = String(n.claimedByMemberId || '') === String(id)
+          || (job && job.acceptedProId === id)
+          || (!n.claimedByMemberId && matches(n.vendorAddress) && !(job && job.posterMemberId === id));
+        if (claimed && !memoryFunding(n.id)) {
+          releaseMemoryClaim(n.id, { deletedMember: true }, 'Deleted', now());
+          released.push(n.id);
+        }
+      }
+      const at = iso(now());
+      for (const n of needs.values()) {
+        const job = jobs.get(n.id);
+        const claimed = String(n.claimedByMemberId || '') === String(id)
+          || (job && job.acceptedProId === id)
+          || (!n.claimedByMemberId && matches(n.vendorAddress) && !(job && job.posterMemberId === id));
+        if (claimed) {
+          if (n.vendorAddress) n.vendorName = 'Deleted';
+          n.claimedByMemberId = null;
+          n.updatedAt = at;
+        }
+        if (job && job.posterMemberId === id && !job.acceptedProId
+            && ['open', 'cancelled'].includes(job.jobStatus) && !memoryFunding(n.id)) {
+          Object.assign(n, {
+            status: 'withdrawn', withdrawnAt: n.withdrawnAt || at,
+            item: 'Deleted', description: 'Deleted', postalCode: null,
+            vendorName: n.vendorAddress ? 'Deleted' : null, claimedByMemberId: null, updatedAt: at,
+          });
+          delete n.claimedArea;
+          jobs.set(n.id, {
+            ...job, jobStatus: 'cancelled', jobTitle: 'Deleted', scopeSummary: 'Deleted',
+            jurisdiction: 'Deleted', updatedAt: at,
+          });
+        }
+      }
+      for (let i = 0; i < events.length; i += 1) {
+        const e = events[i];
+        if (!matches(e.actor)) continue;
+        const escrow = fundingSources.deliveryStore && fundingSources.deliveryStore.hasEscrowsForNeed(e.needId);
+        if (!escrow) events[i] = { ...e, actor: 'Deleted' };
+      }
+      return released;
     },
     async freezeUnsavedClaimAreas(applicationId, area) {
       const frozen = normalizeArea(area);
@@ -281,6 +333,10 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         }
       }
     },
+    memoryNeed(id) {
+      const n = needs.get(id);
+      return n ? clone(n) : null;
+    },
     currentPayee(id) {
       const n = needs.get(id);
       return n ? n.vendorAddress || null : null;
@@ -288,7 +344,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     claimDestinationConflict(id, destination) {
       const n = needs.get(id);
       if (!n) return null;
-      const managed = n.claimedByMemberId || events.some((e) => e.needId === id && e.action === 'claim_released');
+      const managed = n.claimedByMemberId || n.vendorName === 'Deleted' || events.some((e) => e.needId === id && e.action === 'claim_released');
       if (!managed || n.vendorAddress === destination) return null;
       return n.vendorAddress ? 'vendor_wallet_mismatch' : 'need_not_claimed';
     },
@@ -342,8 +398,13 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     bindFundingStores(sources) {
       Object.assign(fundingSources, sources);
     },
-    deleteSessionsForApplication(applicationId) {
-      for (const [hash, s] of sessions) if (s.applicationId === applicationId) sessions.delete(hash);
+    deleteSessionsForApplication(applicationId, addresses = []) {
+      for (const [hash, s] of sessions) {
+        if ((applicationId && s.applicationId === applicationId) || addresses.includes(s.address)) sessions.delete(hash);
+      }
+    },
+    bindSessionGuard(guard) {
+      sessionGuard = guard;
     },
     memoryClaimLimitReached(memberId) {
       let active = 0;
@@ -497,6 +558,39 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       return clone(n);
     },
   };
+}
+
+async function releasePgClaim(client, id, { memberId = null, applicationId = null, deletedMember = false }, account, method, nowMs) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['release_keys:' + id]);
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['donor_gift:' + id]);
+      const selected = await client.query(
+        `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
+      if (!selected.rows[0]) return null;
+      const current = needFromRow(selected.rows[0]);
+      const denied = deletedMember ? null : releaseDenial(current, { memberId, applicationId });
+      if (denied) return denied;
+      const at = iso(nowMs);
+      const updated = await client.query(
+        `UPDATE charity_needs
+            SET vendor_name = NULL, vendor_address = NULL, claimed_by_member_id = NULL,
+                claimed_at = NULL, claimed_area = NULL, updated_at = $2
+          WHERE id = $1 AND claimed_by_member_id IS NOT DISTINCT FROM $3 AND NOT ${FUNDED_SQL('charity_needs')}
+          RETURNING ${NEED_COLUMNS}`, [id, at, current.claimedByMemberId]);
+      if (!updated.rows[0]) return { conflict: 'need_reserved', status: current.status };
+      // No gift or escrow exists, so the previous pro's unused key can be retired and
+      // the next pro can register a key of their own. The charity's key stays.
+      await client.query("SELECT set_config('verichar.release_claim', $1, true)", [id]);
+      const removed = await client.query(
+        "DELETE FROM need_release_keys WHERE need_id = $1 AND role = 'vendor' RETURNING key_id", [id]);
+      await client.query("SELECT set_config('verichar.release_claim', '', true)");
+      await client.query(
+        `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at, details)
+         VALUES ($1, 'claim_released', $2, $3, $4, $5::jsonb)`,
+        [id, account, method, at, JSON.stringify({
+          ...(deletedMember ? {} : { claimedByMemberId: current.claimedByMemberId }),
+          ...(removed.rows[0] ? { removedVendorKeyId: removed.rows[0].key_id } : {}),
+        })]);
+      return needFromRow(updated.rows[0]);
 }
 
 /** Postgres store (same pool settings as applicationStore.js). */
@@ -815,39 +909,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     },
     async releaseClaim(id, { memberId = null, applicationId = null }, actor, nowMs = Date.now()) {
       const { account, method } = actorOf(actor);
-      return inTransaction(async (client) => {
-        // Same lock order as release-key registration and gift starts.
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['release_keys:' + id]);
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['donor_gift:' + id]);
-        const selected = await client.query(
-          `SELECT ${NEED_COLUMNS} FROM charity_needs WHERE id = $1 FOR UPDATE`, [id]);
-        if (!selected.rows[0]) return null;
-        const current = needFromRow(selected.rows[0]);
-        const denied = releaseDenial(current, { memberId, applicationId });
-        if (denied) return denied;
-        const at = iso(nowMs);
-        const updated = await client.query(
-          `UPDATE charity_needs
-              SET vendor_name = NULL, vendor_address = NULL, claimed_by_member_id = NULL,
-                  claimed_at = NULL, claimed_area = NULL, updated_at = $2
-            WHERE id = $1 AND claimed_by_member_id = $3 AND NOT ${FUNDED_SQL('charity_needs')}
-            RETURNING ${NEED_COLUMNS}`, [id, at, current.claimedByMemberId]);
-        if (!updated.rows[0]) return { conflict: 'need_reserved', status: current.status };
-        // No gift or escrow exists, so the previous pro's unused key can be retired and
-        // the next pro can register a key of their own. The charity's key stays.
-        await client.query("SELECT set_config('verichar.release_claim', $1, true)", [id]);
-        const removed = await client.query(
-          "DELETE FROM need_release_keys WHERE need_id = $1 AND role = 'vendor' RETURNING key_id", [id]);
-        await client.query("SELECT set_config('verichar.release_claim', '', true)");
-        await client.query(
-          `INSERT INTO charity_need_events (need_id, action, actor_account, actor_method, created_at, details)
-           VALUES ($1, 'claim_released', $2, $3, $4, $5::jsonb)`,
-          [id, account, method, at, JSON.stringify({
-            claimedByMemberId: current.claimedByMemberId,
-            ...(removed.rows[0] ? { removedVendorKeyId: removed.rows[0].key_id } : {}),
-          })]);
-        return needFromRow(updated.rows[0]);
-      });
+      return inTransaction((client) => releasePgClaim(client, id, { memberId, applicationId }, account, method, nowMs));
     },
     async withdrawNeed(id, applicationId, actor, nowMs = Date.now()) {
       const { account, method } = actorOf(actor);
@@ -1027,6 +1089,7 @@ function createDefaultCharityPortalStore(env = process.env, { resolveCharity } =
 }
 
 module.exports = {
+  releasePgClaim,
   createMemoryCharityPortalStore,
   createPgCharityPortalStore,
   createDefaultCharityPortalStore,

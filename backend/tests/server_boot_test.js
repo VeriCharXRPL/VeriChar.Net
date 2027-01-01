@@ -63,9 +63,10 @@ describe('server boot and auto-migration', () => {
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
-    assert.equal(queries.length, applied.length + 1);
+    assert.equal(queries.length, applied.length + 2);
+    assert.match(queries[cleanup + 1], /^DELETE FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NOT NULL AND scrubbed_at/);
     assert.match(queries[cleanup], /^SELECT 1 FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NULL/);
-    const migrations = queries.filter((_, i) => i !== cleanup);
+    const migrations = queries.filter((_, i) => i !== cleanup && i !== cleanup + 1);
     assert.equal(ended, false);
     for (const sql of migrations) assert.match(sql, /IF (NOT )?EXISTS/);
   });

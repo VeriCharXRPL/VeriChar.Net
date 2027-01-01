@@ -169,8 +169,9 @@ for (const [mode, pgUrl] of modes) {
         const rows = await c.pool.query('SELECT * FROM pro_confidentiality_acceptances WHERE member_id = $1', [pro.id]);
         assert.equal(rows.rows.length, 1);
         assert.equal(rows.rows[0].account, pro.address);
-        assert.deepEqual(Object.keys(rows.rows[0]).sort(), ['accepted_at', 'accepted_text', 'account', 'account_fingerprint', 'account_fingerprint_key_id', 'member_id', 'platform', 'text_sha256', 'version']);
+        assert.deepEqual(Object.keys(rows.rows[0]).sort(), ['accepted_at', 'accepted_text', 'account', 'account_fingerprint', 'account_fingerprint_key_id', 'member_id', 'platform', 'scrubbed_at', 'text_sha256', 'version']);
         assert.equal(rows.rows[0].account_fingerprint, null);
+        assert.equal(rows.rows[0].scrubbed_at, null);
       }
 
       const v2 = { ...a, version: '2', text: a.text.replace('acknowledgment v1', 'acknowledgment v2') };

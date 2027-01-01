@@ -127,6 +127,8 @@ function anchorWalletReadable(row, member) {
 function createMemoryVeriProStore() {
   let claimLimitReached = null;
   let deletionCleanup = null;
+  let deletionClaims = null;
+  let deletionEscrows = null;
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
@@ -150,10 +152,23 @@ function createMemoryVeriProStore() {
     bindDeletionCleanup(cleanup) {
       deletionCleanup = cleanup;
     },
+    bindDeletionEscrows(read) {
+      deletionEscrows = read;
+    },
+    memoryMemberSessionAllowed(applicationId) {
+      if (!anchors.has(applicationId)) return true;
+      for (const m of members.values()) {
+        if (!m.deletedAt && m.applicationId === applicationId) return true;
+      }
+      return false;
+    },
+    bindDeletionClaims(release) {
+      deletionClaims = release;
+    },
     deleteMemberForWallet(address) {
       const wanted = comparableAddress(address);
       for (const m of members.values()) {
-        if (comparableAddress(m.xrplAddress) === wanted) return this.removeMember(m.id);
+        if (!m.deletedAt && comparableAddress(m.xrplAddress) === wanted) return this.removeMember(m.id);
       }
       return false;
     },
@@ -162,7 +177,18 @@ function createMemoryVeriProStore() {
     },
     removeMember(id) {
       const member = members.get(id);
-      if (!member) return false;
+      if (!member || member.deletedAt) return false;
+      const wallet = comparableAddress(member.xrplAddress);
+      for (const { escrow, need } of deletionEscrows ? deletionEscrows() : []) {
+        const job = jobs.get(escrow.needId);
+        if ((job && (job.posterMemberId === id || job.acceptedProId === id))
+            || (need && ((member.applicationId && need.applicationId === member.applicationId)
+              || need.claimedByMemberId === id
+              || (!need.claimedByMemberId && need.vendorAddress === wallet)))
+            || escrow.owner === wallet || escrow.destination === wallet) {
+          throw require('./veriproDeletion').activeEscrowError();
+        }
+      }
       // Compute every fingerprint before changing anything, so a missing key leaves the member intact.
       const keys = [...confidentiality.keys()].filter((key) => confidentiality.get(key).memberId === id);
       const scrubbed = keys.map((key) => {
@@ -178,24 +204,68 @@ function createMemoryVeriProStore() {
           text: null,
           acceptedAt: r.acceptedAt,
           platform: null,
+          scrubbedAt: iso(Date.now()),
         });
       });
+      const anchor = member.applicationId ? anchors.get(member.applicationId) : null;
+      const ownAnchor = anchor && anchor.kind === 'veripro_member' ? anchor : null;
+      // Revoke sessions first: if this fails, the member and its other data remain unchanged.
+      if (deletionCleanup && (ownAnchor || deletionClaims)) {
+        deletionCleanup(ownAnchor ? ownAnchor.id : null, [...new Set([member.xrplAddress, wallet])]);
+      }
+      const releasedClaims = deletionClaims
+        ? deletionClaims(id, [...new Set([member.xrplAddress, wallet])], jobs)
+        : [];
       for (const key of keys) confidentiality.delete(key);
       deletedConfidentiality.push(...scrubbed);
       for (const [needId, job] of jobs) {
-        if (job.acceptedProId === id) jobs.set(needId, { ...job, acceptedProId: null });
+        if (job.acceptedProId === id) {
+          jobs.set(needId, releasedClaims.includes(needId) && job.jobStatus === 'accepted'
+            ? { ...job, acceptedProId: null, jobStatus: 'open', acceptedAt: null, updatedAt: iso(Date.now()) }
+            : { ...job, acceptedProId: null });
+        }
       }
-      const anchor = member.applicationId ? anchors.get(member.applicationId) : null;
-      if (anchor && anchor.kind === 'veripro_member') {
-        Object.assign(anchor, {
+      if (ownAnchor) {
+        Object.assign(ownAnchor, {
           status: 'rejected', organizationName: 'Deleted', xrplAccount: null,
           private_data: Buffer.alloc(0), private_nonce: Buffer.alloc(0), private_auth_tag: Buffer.alloc(0),
           updatedAt: iso(Date.now()),
         });
-        if (deletionCleanup) deletionCleanup(anchor.id);
       }
-      members.delete(id);
+      if ([...jobs.values()].some((job) => job.posterMemberId === id)) {
+        // Posted jobs must retain a reference to their poster; the remaining row holds no personal data.
+        const ts = iso(Date.now());
+        members.set(id, {
+          id: member.id,
+          memberRole: member.memberRole,
+          organizationName: 'Deleted',
+          tradeCategory: member.tradeCategory,
+          payoutMinUsd: null,
+          payoutMaxUsd: null,
+          jurisdiction: '',
+          xrplAddress: null,
+          applicationId: null,
+          status: 'rejected',
+          publicRecord: { source: member.publicRecord.source, matchResult: 'revoked', recordId: '' },
+          contactEmail: { address: '', verified: false, verifiedAt: null },
+          emailChallengeHash: null,
+          emailChallengeExpiresAt: null,
+          sanctionsScreening: { result: 'unscreened', screenedAt: null },
+          verifiedBy: null,
+          verifiedAt: null,
+          rejectionReason: null,
+          createdAt: member.createdAt,
+          updatedAt: ts,
+          deletedAt: ts,
+        });
+      } else {
+        members.delete(id);
+      }
       return true;
+    },
+    async getDeletedMember(id) {
+      const m = members.get(id);
+      return m && m.deletedAt ? clone(m) : null;
     },
     async findDeletedConfidentialityAcceptances(account) {
       const candidates = confidentialityFingerprintRecords(account);
@@ -211,6 +281,9 @@ function createMemoryVeriProStore() {
           code: record.tradeCategory == null ? '23502' : '23514',
         });
         throw error;
+      }
+      if (members.get(record.id)?.deletedAt) {
+        throw Object.assign(new Error('conflict'), { code: '23505' });
       }
       for (const existing of members.values()) {
         if (existing.xrplAddress === record.xrplAddress) {
@@ -243,10 +316,11 @@ function createMemoryVeriProStore() {
     },
 
     async getMember(id) {
-      return clone(members.get(id) || null);
+      const m = members.get(id);
+      return m && !m.deletedAt ? clone(m) : null;
     },
     async getMembers(ids) {
-      return [...new Set(ids)].map((id) => members.get(id)).filter(Boolean).map(clone);
+      return [...new Set(ids)].map((id) => members.get(id)).filter((m) => m && !m.deletedAt).map(clone);
     },
 
     async getMemberByAddress(xrplAddress) {
@@ -257,7 +331,7 @@ function createMemoryVeriProStore() {
     },
 
     async listMembers({ status, tradeCategory, memberRole } = {}) {
-      let rows = [...members.values()];
+      let rows = [...members.values()].filter((m) => !m.deletedAt);
       if (status) rows = rows.filter((m) => m.status === status);
       if (tradeCategory) rows = rows.filter((m) => m.tradeCategory === tradeCategory);
       if (memberRole) rows = rows.filter((m) => m.memberRole === memberRole);
@@ -275,7 +349,7 @@ function createMemoryVeriProStore() {
 
     async updateMember(id, patch, nowMs = Date.now()) {
       const m = members.get(id);
-      if (!m) return null;
+      if (!m || m.deletedAt) return null;
       const next = clone(m);
       if (patch.status !== undefined) next.status = patch.status;
       if (patch.applicationId !== undefined) next.applicationId = patch.applicationId;
@@ -294,7 +368,7 @@ function createMemoryVeriProStore() {
 
     async ensureAnchorApplication(member, nowMs = Date.now()) {
       const live = members.get(member.id);
-      if (!live) throw new Error('VeriPro member not found.');
+      if (!live || live.deletedAt) throw new Error('VeriPro member not found.');
       const anchorId = live.applicationId || member.applicationId || randomUUID();
       const sealed = sealAnchorPrivateData(member);
       const anchor = {

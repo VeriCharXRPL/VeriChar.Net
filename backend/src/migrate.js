@@ -38,6 +38,7 @@ async function runMigrations({
       await db.query(migration);
       if (migrationFile === '043_pro_confidentiality_acceptances.sql') {
         await require('./veriproDeletion').scrubOrphanedAcceptances(db);
+        await require('./veriproDeletion').purgeExpiredConfidentiality(db);
       }
       applied.push(migrationFile);
       log(`Database migration ${migrationFile} applied.`);

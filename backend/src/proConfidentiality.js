@@ -56,7 +56,16 @@ function confidentialityFingerprint(account, applicationKey) {
 function confidentialityFingerprintRecords(account) {
   const address = normalizeConfidentialityAddress(account);
   const { current, previous } = getApplicationDataKeys();
-  return [current, previous].filter(Boolean).map((key) => confidentialityFingerprintRecord(address, key));
+  const retired = String(process.env.APPLICATION_DATA_KEY_RETIRED || '')
+    .split(',').map((key) => key.trim()).filter(Boolean).map((key) => {
+      if (!/^[a-fA-F0-9]{64}$/.test(key)) {
+        throw new Error('APPLICATION_DATA_KEY_RETIRED must be a comma-separated list of 32-byte keys encoded as 64 hexadecimal characters.');
+      }
+      return Buffer.from(key, 'hex');
+    });
+  const records = [current, previous, ...retired].filter(Boolean)
+    .map((key) => confidentialityFingerprintRecord(address, key));
+  return [...new Map(records.map((r) => [r.keyId, r])).values()];
 }
 
 function confidentialityFingerprints(account) {

@@ -158,6 +158,11 @@ for (const [mode, url] of modes) {
         };
       }
       const stale = await c.veriproStore.getMember(pro.id);
+      if (c.pool) {
+        await assert.rejects(c.veriproStore.deleteMember(pro.id), { code: 'active_escrow_pending' });
+        await c.pool.query("UPDATE charity_need_escrows SET status='refunded' WHERE need_id=$1", [need.id]);
+        before.escrows = (await c.pool.query('SELECT * FROM charity_need_escrows WHERE need_id=$1', [need.id])).rows;
+      }
       await c.veriproStore.deleteMember(pro.id);
       await assertErased(c, pro, id);
       await c.veriproStore.ensureAnchorApplication(stale).catch(() => {});
@@ -166,7 +171,7 @@ for (const [mode, url] of modes) {
       assert.ok(await c.portalStore.getSession(hashSessionToken(other.token)));
       assert.ok(await c.portalStore.getSession(hashSessionToken(charity.token)));
       if (c.pool) {
-        assert.deepEqual((await c.pool.query('SELECT vendor_name, vendor_address, vendor_destination_tag FROM charity_needs WHERE id=$1', [need.id])).rows, before.need);
+        assert.deepEqual((await c.pool.query('SELECT vendor_name, vendor_address, vendor_destination_tag FROM charity_needs WHERE id=$1', [need.id])).rows, before.need.map((n) => ({ ...n, vendor_name: 'Deleted' })));
         assert.deepEqual((await c.pool.query('SELECT * FROM charity_need_events WHERE need_id=$1 ORDER BY id', [need.id])).rows, before.events);
         assert.deepEqual((await c.pool.query('SELECT * FROM charity_need_escrows WHERE need_id=$1', [need.id])).rows, before.escrows);
       }
@@ -211,7 +216,9 @@ for (const [mode, url] of modes) {
       await assertErased(c, poster, posterAnchor);
 
       const kept = await c.portalStore.getNeed(need.id);
-      assert.equal(kept.vendorAddress, pro.address);
+      assert.equal(kept.vendorAddress, null);
+      assert.equal(kept.vendorName, null);
+      assert.equal(kept.claimedByMemberId, null);
       const keptJob = await c.veriproStore.getJob(job.needId);
       assert.equal(keptJob.posterMemberId, poster.id);
       assert.equal(keptJob.acceptedProId, other.id);
@@ -295,8 +302,8 @@ it('real operator CLI previews, deletes and finds members without changing data 
   assert.match(preview.stdout, /Dry run/);
   const summary = JSON.parse(preview.stdout.slice(preview.stdout.indexOf('{')));
   assert.equal(summary.memberId, pro.id);
-  assert.equal(summary.member, 'Matching Plumbing Pro');
-  assert.equal(summary.wallet, pro.address);
+  assert.equal(summary.member, 'M.');
+  assert.equal(summary.wallet, pro.address.slice(0, 4) + '...' + pro.address.slice(-4));
   assert.equal(summary.activeClaims, 1);
   assert.equal(summary.fundedEscrows, 1);
   assert.ok(await c.veriproStore.getMember(pro.id));
@@ -305,6 +312,13 @@ it('real operator CLI previews, deletes and finds members without changing data 
   const wrong = await cli(['delete', pro.id, '--confirm', 'NO'], env);
   assert.notEqual(wrong.code, 0);
   assert.ok(await c.veriproStore.getMember(pro.id));
+
+  assert.equal(summary.deletionBlocker, 'active_escrow_pending');
+  const refused = await cli(['delete', pro.id, '--confirm', 'DELETE'], env);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.stderr, /active_escrow_pending/);
+  assert.ok(await c.veriproStore.getMember(pro.id));
+  await c.pool.query("UPDATE charity_need_escrows SET status='refunded' WHERE need_id=$1", [need.id]);
 
   const deleted = await cli(['delete', pro.id, '--confirm', 'DELETE'], env);
   assert.equal(deleted.code, 0, deleted.stderr);

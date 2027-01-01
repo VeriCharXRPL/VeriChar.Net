@@ -289,11 +289,11 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
 // Serialize donor writes with releasing an unfunded VeriPro claim.
 async function pgClaimDestinationConflict(client, needId, destination) {
   const { rows } = await client.query(
-    `SELECT n.vendor_address, n.claimed_by_member_id,
+    `SELECT n.vendor_address, n.vendor_name, n.claimed_by_member_id,
             EXISTS (SELECT 1 FROM charity_need_events e WHERE e.need_id = n.id AND e.action = 'claim_released') AS was_released
        FROM charity_needs n WHERE n.id = $1 FOR SHARE`, [needId]);
   const n = rows[0];
-  if (!n || (!n.claimed_by_member_id && !n.was_released) || n.vendor_address === destination) return null;
+  if (!n || (!n.claimed_by_member_id && n.vendor_name !== 'Deleted' && !n.was_released) || n.vendor_address === destination) return null;
   return n.vendor_address ? 'vendor_wallet_mismatch' : 'need_not_claimed';
 }
 

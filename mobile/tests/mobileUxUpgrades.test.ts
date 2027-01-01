@@ -240,7 +240,6 @@ test('app lock: UI, notifications and signing returns respect the lock without c
   for (const f of ['sheets/XamanSheet.tsx', 'sheets/StepUpSheet.tsx']) assert.match(src(f), /visible=\{p\.visible && !locked\}/);
   assert.match(src('flows/signer.tsx'), /useXamanReturn\([^\n]*locked\)/);
   assert.doesNotMatch(src('auth/appLock.ts'), /sessionStore|saveItem|setStepUp|verifyPasscode/);
-  assert.doesNotMatch(src('veripro/VeriProApp.tsx'), /createAppLock/);
 });
 
 const form = () => ({
