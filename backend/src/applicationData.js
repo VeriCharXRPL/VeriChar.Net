@@ -63,12 +63,14 @@ const NONCE_BYTES = 12;
 // Format version 2: HKDF-SHA-256 subkey, AAD bound to the row (or to a fixed unbound label).
 const BOUND_SEAL_VERSION = 2;
 const PRIVATE_DATA_INFO = 'verichar application private data v1';
+const UNBOUND_PRIVATE_DATA_INFO = 'verichar application private data v1 unbound';
 const UNBOUND_AAD = Buffer.from('verichar application private data unbound v1', 'utf8');
 const SEAL_MAGIC = Buffer.from('VCK', 'ascii');
 
-/** HKDF-SHA-256 subkey of APPLICATION_DATA_KEY used for every new private-data seal. */
-function derivePrivateDataKey(master) {
-  return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), PRIVATE_DATA_INFO, 32));
+/** HKDF-SHA-256 subkey of APPLICATION_DATA_KEY. Row values and non-row values use different keys. */
+function derivePrivateDataKey(master, bound) {
+  const info = bound ? PRIVATE_DATA_INFO : UNBOUND_PRIVATE_DATA_INFO;
+  return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), info, 32));
 }
 
 function headerV2(subkey) {
@@ -94,6 +96,18 @@ function rowBinding(binding) {
   return Buffer.from(JSON.stringify({ table: 'applications', id: String(id).toLowerCase(), kind }), 'utf8');
 }
 
+/**
+ * Context of a sealed record on open: the row binding, or null for a non-row value.
+ * A record that names only part of a row (or another table) is refused.
+ */
+function openBinding(record) {
+  const bound = rowBinding(record);
+  if (bound) return bound;
+  const has = (field) => record[field] !== undefined;
+  if (has('id') || has('kind') || has('table')) throw new Error('private_data_binding_invalid');
+  return null;
+}
+
 function assertAuthTag(tag) {
   if (!(tag instanceof Uint8Array) || tag.length !== AUTH_TAG_BYTES) throw new Error('private_data_auth_tag_invalid');
 }
@@ -105,14 +119,15 @@ function assertAuthTag(tag) {
  * binding: the applications row the data is stored in ({ id, kind }). When given, the AAD is the
  * row binding { table: 'applications', id, kind } plus the header, so the sealed fields cannot be
  * copied onto another row. Without a binding (sealed values stored outside applications, such as
- * Xaman request scopes, reviewer notes and location evidence) the AAD is a fixed unbound label
- * plus the header.
+ * Xaman request scopes, reviewer notes and location evidence) a separate subkey labeled
+ * "verichar application private data v1 unbound" is used, with a fixed unbound label plus the
+ * header as AAD.
  */
 function encryptPrivateData(value, key = getApplicationDataKey(), binding = null) {
   const master = Buffer.isBuffer(key) && key.length === 32 ? key : getApplicationDataKey(key);
-  const subkey = derivePrivateDataKey(master);
   const bound = binding === null || binding === undefined ? null : rowBinding(binding);
   if (binding !== null && binding !== undefined && !bound) throw new Error('private_data_binding_invalid');
+  const subkey = derivePrivateDataKey(master, Boolean(bound));
   const header = headerV2(subkey);
   const nonce = randomBytes(NONCE_BYTES);
   const cipher = createCipheriv('aes-256-gcm', subkey, nonce, { authTagLength: AUTH_TAG_BYTES });
@@ -148,10 +163,10 @@ function openV2(record, subkey, body, aadPrefix) {
  * getPreviousApplicationDataKey). previousKey: undefined = env APPLICATION_DATA_KEY_PREVIOUS,
  * null = no fallback. A misconfigured previous key throws even if the current key would work.
  *
- * Version 2 records (new format) open only under the HKDF subkey. A record that carries the row's
- * id and kind opens with that row binding, or with the unbound label if it was sealed without a
- * binding. A record without id and kind opens only with the unbound label. A bound seal never
- * authenticates under another row's binding. Records written before version 2
+ * Version 2 records (new format) open only under the HKDF subkey for the caller's context.
+ * A record that carries the row's id and kind opens only with that row binding and the row key.
+ * A record without id and kind opens only with the unbound label and the separate unbound key.
+ * Records written before version 2
  * (version 1 header, or no header) use the legacy raw key and header-only AAD.
  * @returns {{ value: any, usedPrevious: boolean }}
  */
@@ -162,20 +177,15 @@ function decryptPrivateDataWithKeyInfo(record, key = getApplicationDataKey(), pr
   const v2 = readV2Header(stored);
   if (v2) {
     const masters = [key, previous].filter((k) => k);
-    const bound = rowBinding(record);
-    // A row accepts its own binding, then the unbound label (values sealed before they were tied to
-    // a row, e.g. fixtures). A bound seal never authenticates under the unbound label or another row.
-    const prefixes = bound
-      ? [Buffer.concat([bound, v2.header]), Buffer.concat([UNBOUND_AAD, v2.header])]
-      : [Buffer.concat([UNBOUND_AAD, v2.header])];
+    const bound = openBinding(record);
+    const aad = Buffer.concat([bound || UNBOUND_AAD, v2.header]);
     for (const master of masters) {
-      const subkey = derivePrivateDataKey(master);
-      for (const prefix of prefixes) {
-        try {
-          const plaintext = openV2(record, subkey, v2.body, prefix);
-          return { value: JSON.parse(plaintext), usedPrevious: master === previous && master !== key };
-        } catch { /* next key */ }
-      }
+      const subkey = derivePrivateDataKey(master, Boolean(bound));
+      let plaintext;
+      try {
+        plaintext = openV2(record, subkey, v2.body, aad);
+      } catch { continue; /* next key */ }
+      return { value: JSON.parse(plaintext), usedPrevious: master === previous && master !== key };
     }
     // A legacy record can start with these bytes by chance; try it as legacy below.
   }

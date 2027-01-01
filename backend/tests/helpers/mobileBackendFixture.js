@@ -128,7 +128,7 @@ async function fixture(t, { postgres = false } = {}) {
     };
     await apps.create({
       id, kind: o.kind || 'charity', publicName: '', publicSummary: '', xrplAccount: null, publicListing: false,
-    }, encryptPrivateData(privateData, Buffer.from(DATA_KEY, 'hex')));
+    }, encryptPrivateData(privateData, Buffer.from(DATA_KEY, 'hex'), { id, kind: o.kind || 'charity' }));
     await setApp(id, { status });
     return id;
   }

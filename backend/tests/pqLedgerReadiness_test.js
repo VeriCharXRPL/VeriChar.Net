@@ -133,7 +133,7 @@ describe('key ids on server-sealed records', () => {
     assert.equal(header, null, 'version 2 is not the version 1 header');
     assert.equal(sealed.data.subarray(0, 3).toString('ascii'), 'VCK');
     assert.equal(sealed.data[3], 2, 'new record has a version 2 key id header');
-    const subB = Buffer.from(require('node:crypto').hkdfSync('sha256', B, Buffer.alloc(0), 'verichar application private data v1', 32));
+    const subB = Buffer.from(require('node:crypto').hkdfSync('sha256', B, Buffer.alloc(0), 'verichar application private data v1 unbound', 32));
     assert.equal(hex(sealed.data.subarray(4, 12)), hex(sealedKey.sealedKeyId(subB)));
     const rec = { private_data: sealed.data, private_nonce: sealed.nonce, private_auth_tag: sealed.authTag };
     assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(rec, B, hex(A)), { value: { note: 'hello' }, usedPrevious: false });

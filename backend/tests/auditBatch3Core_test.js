@@ -51,6 +51,28 @@ describe('sealed application private data', () => {
     assert.throws(() => appData.decryptPrivateData(row(enc), KEY_A, null));
   });
 
+  it('a non-row value copied onto an application row fails to decrypt, under current and previous keys', () => {
+    const enc = appData.encryptPrivateData(value, KEY_A);
+    const plain = { private_data: enc.data, private_nonce: enc.nonce, private_auth_tag: enc.authTag };
+    assert.deepEqual(appData.decryptPrivateData(plain, KEY_A, null), value);
+    assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(plain, KEY_B, KEY_A), { value, usedPrevious: true });
+    assert.throws(() => appData.decryptPrivateData(row(enc, id1, 'charity'), KEY_A, null));
+    const unboundKey = Buffer.from(hkdfSync('sha256', KEY_A, Buffer.alloc(0), 'verichar application private data v1 unbound', 32));
+    assert.equal(enc.data.subarray(4, 12).toString('hex'), sealedKey.sealedKeyId(unboundKey).toString('hex'));
+    assert.throws(() => appData.decryptPrivateData(row(enc, id1, 'charity'), KEY_B, KEY_A));
+  });
+
+  it('a row value opened without its row, or with only part of it, fails to decrypt', () => {
+    const enc = appData.encryptPrivateData(value, KEY_A, { id: id1, kind: 'charity' });
+    const plain = { private_data: enc.data, private_nonce: enc.nonce, private_auth_tag: enc.authTag };
+    assert.deepEqual(appData.decryptPrivateData(row(enc, id1, 'charity'), KEY_A, null), value);
+    assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(row(enc, id1, 'charity'), KEY_B, KEY_A), { value, usedPrevious: true });
+    assert.throws(() => appData.decryptPrivateData(plain, KEY_A, null));
+    assert.throws(() => appData.decryptPrivateData(plain, KEY_B, KEY_A));
+    assert.throws(() => appData.decryptPrivateData({ ...plain, id: id1 }, KEY_A, null), /private_data_binding_invalid/);
+    assert.throws(() => appData.decryptPrivateData({ ...plain, kind: 'charity' }, KEY_A, null), /private_data_binding_invalid/);
+  });
+
   it('legacy rows still open under the raw key, including after rotation', () => {
     const legacy = legacyV1Seal(KEY_A, value);
     assert.deepEqual(appData.decryptPrivateData(row(legacy, id1, 'charity'), KEY_A, null), value);
@@ -62,6 +84,11 @@ describe('sealed application private data', () => {
       return { data, nonce, authTag: c.getAuthTag() };
     })();
     assert.deepEqual(appData.decryptPrivateData(row(preHeader, id1, 'charity'), KEY_A, null), value);
+    for (const legacyEnc of [legacy, preHeader]) {
+      const plain = { private_data: legacyEnc.data, private_nonce: legacyEnc.nonce, private_auth_tag: legacyEnc.authTag };
+      assert.deepEqual(appData.decryptPrivateData(plain, KEY_A, null), value);
+      assert.deepEqual(appData.decryptPrivateData(plain, KEY_B, KEY_A), value);
+    }
   });
 
   it('rotation: version 2 rows sealed under the previous key still open', () => {

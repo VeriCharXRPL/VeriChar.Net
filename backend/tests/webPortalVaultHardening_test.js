@@ -78,7 +78,7 @@ test('W-1: charityPortal sets __Host- HttpOnly Secure SameSite=Strict cookie on 
     status: 'verified',
     organizationName: 'Test Charity',
     website: 'https://charity.org',
-    ...(() => { const enc = encryptPrivateData({ taxId: ein, xrplAccount: addr, contactEmail: email, address: '123 Main St' }, dataKey); return { private_data: enc.data, private_nonce: enc.nonce, private_auth_tag: enc.authTag }; })(),
+    ...(() => { const enc = encryptPrivateData({ taxId: ein, xrplAccount: addr, contactEmail: email, address: '123 Main St' }, dataKey, { id: 'app_1', kind: 'charity' }); return { private_data: enc.data, private_nonce: enc.nonce, private_auth_tag: enc.authTag }; })(),
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
