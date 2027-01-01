@@ -634,6 +634,7 @@ function createApiServer({
     portalUrl,
     corsOrigins,
     loadAccountSession: handleAccount.loadAccountSession,
+    loadAccountSessionFromRequest: handleAccount.loadAccountSessionFromRequest,
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
   const handleDeliveries = createDeliveryRoutes({

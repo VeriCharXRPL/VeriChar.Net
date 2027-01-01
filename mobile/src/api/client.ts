@@ -80,7 +80,7 @@ const PORTAL = /^vcs_[0-9a-f]{64}$/;
 type Auth = 'none' | 'account' | 'portal' | 'portal+account' | 'account-session';
 
 export function authFor(method: string, path: string): Auth {
-  if (method === 'POST' && (path === '/v1/account/contact/start' || path === '/v1/account/contact/finish' || path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
+  if (method === 'POST' && (path === '/v1/account/contact/start' || path === '/v1/account/contact/finish' || path === '/v1/account/signin/challenge' || path === '/v1/account/signin/finish' || path === '/v1/account/security/webauthn/signin/options' || path === '/v1/account/security/webauthn/signin/verify' || path === '/v1/charity/xaman/start' || path === '/v1/charity/xaman/finalize')) return 'none';
   if (path.startsWith('/v1/account/') || path.startsWith('/v1/mobile/')) return 'account';
   if (/^\/v1\/charity\/deliveries\/[^/]+\/decision$/.test(path) || /^\/v1\/charity\/deliveries\/signatures\//.test(path) || /\/charity-half$/.test(path)) return 'portal+account';
   if (path.startsWith('/v1/charity/')) return 'portal';
@@ -164,7 +164,7 @@ export function createApiClient(opts: ClientOptions) {
     if (opts.signDeviceProof) {
       const accountToken = (headers.authorization?.startsWith('Bearer vcas_') ? headers.authorization.slice('Bearer '.length) : null)
         ?? (headers['x-verichar-account-session'] && ACCOUNT.test(headers['x-verichar-account-session']) ? headers['x-verichar-account-session'] : null);
-      const isSignInFinish = method === 'POST' && (path === '/v1/account/signin/finish' || path === '/v1/account/contact/finish' || path === '/v1/account/reset/finish');
+      const isSignInFinish = method === 'POST' && (path === '/v1/account/signin/finish' || path === '/v1/account/contact/finish' || path === '/v1/account/reset/finish' || path === '/v1/account/security/webauthn/signin/verify');
       if (accountToken || isSignInFinish) {
         headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method, path, apiOrigin: base, accessToken: accountToken ?? undefined });
       }
@@ -564,6 +564,12 @@ export function createApiClient(opts: ClientOptions) {
     getKdf: () => call<{ kdf: { salt: string; iterations: number } }>('GET', '/v1/account/passcode/kdf'),
     passkeyStepUpOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; allowCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/step-up/options', {}),
     passkeyStepUpVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ steppedUp: boolean }>('POST', '/v1/account/security/webauthn/step-up/verify', { challengeId, credential }),
+    passkeySignInOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rpId: string; timeout?: number; userVerification?: string } }>('POST', '/v1/account/security/webauthn/signin/options', {}),
+    passkeySignInVerify: async (challengeId: string, credential: Record<string, unknown>) => {
+      const r = await call<{ signedIn: true; method: 'passkey'; token: string; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; session: { passcodeOk: boolean; secondFactorOk: boolean; expiresAt: string; absoluteExpiresAt?: string | null; remembered?: boolean; deviceBound?: boolean; stepUpFresh: boolean } } & SecurityStatus>('POST', '/v1/account/security/webauthn/signin/verify', { challengeId, credential });
+      pendingReverify = null;
+      return r;
+    },
     passkeyRegisterOptions: () => call<{ challengeId: string; publicKey: { challenge: string; rp: { id: string; name: string }; user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: 'public-key'; alg: number }[]; timeout?: number; attestation?: 'none'; authenticatorSelection?: { userVerification?: string; residentKey?: string }; excludeCredentials?: { type: 'public-key'; id: string; transports?: string[] }[] } }>('POST', '/v1/account/security/webauthn/register/options', {}),
     passkeyRegisterVerify: (challengeId: string, credential: Record<string, unknown>) => call<{ credential: unknown }>('POST', '/v1/account/security/webauthn/register/verify', { challengeId, credential }),
     saveVault: (record: unknown, expectedVersion: number | null) => call<{ vaultVersion: number; keyVersion: number }>('POST', '/v1/account/vault', expectedVersion === null ? { record } : { record, expectedVersion }),

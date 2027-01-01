@@ -44,7 +44,7 @@ const COMMON: readonly Rule[] = [
   r('POST', '/v1/account/2fa/sms/enroll'), r('POST', '/v1/account/2fa/confirm'),
   r('POST', '/v1/account/wallet/link/challenge'), r('POST', '/v1/account/wallet/link/finish'),
   r('POST', '/v1/account/signin/challenge'), r('POST', '/v1/account/signin/finish'), r('POST', '/v1/account/session/logout'),
-  r('GET', '/v1/account/security'), r('GET', '/v1/account/session'), r('POST', '/v1/account/session/refresh'), r('GET', '/v1/account/sessions'), r('POST', '/v1/account/sessions/logout-all'), r('POST', '/v1/account/security/webauthn/step-up/options'), r('POST', '/v1/account/security/webauthn/step-up/verify'), r('POST', '/v1/account/security/webauthn/register/options'), r('POST', '/v1/account/security/webauthn/register/verify'), r('GET', '/v1/account/passcode/kdf'), r('POST', '/v1/account/passcode/verify'),
+  r('GET', '/v1/account/security'), r('GET', '/v1/account/session'), r('POST', '/v1/account/session/refresh'), r('GET', '/v1/account/sessions'), r('POST', '/v1/account/sessions/logout-all'), r('POST', '/v1/account/security/webauthn/step-up/options'), r('POST', '/v1/account/security/webauthn/step-up/verify'), r('POST', '/v1/account/security/webauthn/register/options'), r('POST', '/v1/account/security/webauthn/register/verify'), r('POST', '/v1/account/security/webauthn/signin/options'), r('POST', '/v1/account/security/webauthn/signin/verify'), r('GET', '/v1/account/passcode/kdf'), r('POST', '/v1/account/passcode/verify'),
   r('POST', '/v1/account/2fa/send'), r('POST', '/v1/account/2fa/verify'),
   r('POST', '/v1/account/delete'),
   // In-app Account & Security: read the vault and change the passcode together with its re-wrapped vault.

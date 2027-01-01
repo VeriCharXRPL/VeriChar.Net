@@ -133,10 +133,15 @@ function checkWalletChallenge(rec) {
   if (rec.secretHash != null && !/^[0-9a-f]{64}$/.test(rec.secretHash)) throw new Error('invalid wallet challenge secret hash');
 }
 const MEMORY_WALLET_CHALLENGE_CAP = 2000;
-const WEBAUTHN_PURPOSES = Object.freeze(['register', 'step_up']);
+const WEBAUTHN_PURPOSES = Object.freeze(['register', 'step_up', 'sign_in']);
 function checkWebauthnChallenge(rec) {
   if (!WEBAUTHN_PURPOSES.includes(rec.purpose)) throw new Error('invalid webauthn challenge purpose');
-  if (!rec.accountId || !/^[0-9a-f]{64}$/.test(rec.tokenHash || '') || !/^[0-9a-f]{64}$/.test(rec.challengeHash || '')) throw new Error('invalid webauthn challenge');
+  if (!/^[0-9a-f]{64}$/.test(rec.challengeHash || '')) throw new Error('invalid webauthn challenge');
+  if (rec.purpose === 'sign_in') {
+    if (rec.accountId != null || rec.tokenHash != null) throw new Error('invalid webauthn challenge');
+    return;
+  }
+  if (!rec.accountId || !/^[0-9a-f]{64}$/.test(rec.tokenHash || '')) throw new Error('invalid webauthn challenge');
 }
 function checkWebauthnCredential(rec) {
   if (!rec.accountId || !/^[A-Za-z0-9_-]{22,1364}$/.test(rec.credentialId || '') || !/^[A-Za-z0-9_-]{100,1500}$/.test(rec.publicKeySpki || '')) throw new Error('invalid webauthn credential');
@@ -309,9 +314,15 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       webauthnChallenges.set(rec.id, { ...clone(rec), createdAt: iso(rec.createdAt), expiresAt: iso(rec.expiresAt) });
       while (webauthnChallenges.size > MEMORY_WEBAUTHN_CHALLENGE_CAP) webauthnChallenges.delete(webauthnChallenges.keys().next().value);
     },
-    async consumeWebauthnChallenge(id, { accountId, tokenHash, purpose }, nowMs = now()) {
+    async consumeWebauthnChallenge(id, { accountId = null, tokenHash = null, purpose }, nowMs = now()) {
       const c = webauthnChallenges.get(id);
-      if (!c || c.accountId !== accountId || c.purpose !== purpose) return null;
+      if (!c || c.purpose !== purpose) return null;
+      if (purpose === 'sign_in') {
+        if (c.accountId != null || c.tokenHash != null) return null;
+        webauthnChallenges.delete(id);
+        return Date.parse(c.expiresAt) > nowMs ? clone(c) : null;
+      }
+      if (c.accountId !== accountId) return null;
       const state = webauthnChallengeSessions(c, tokenHash, accountId, sessions.get(c.tokenHash), sessions.get(tokenHash), nowMs, (h) => sessions.get(h));
       if (!state.related) return null;
       webauthnChallenges.delete(id);
@@ -817,7 +828,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
     async createWebauthnChallenge(rec) {
       checkWebauthnChallenge(rec);
       await q('INSERT INTO account_webauthn_challenges (id, account_id, session_token_hash, purpose, challenge_hash, expires_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [rec.id, rec.accountId, rec.tokenHash, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
+        [rec.id, rec.accountId ?? null, rec.tokenHash ?? null, rec.purpose, rec.challengeHash, iso(rec.expiresAt), iso(rec.createdAt)]);
     },
     async consumeWebauthnChallenge(id, where, nowMs = Date.now()) {
       for (let attempt = 1; ; attempt += 1) {
@@ -829,7 +840,15 @@ function createPgAccountSecurityStore({ pool } = {}) {
         }
       }
     },
-    async consumeWebauthnChallengeOnce(id, { accountId, tokenHash, purpose }, nowMs = Date.now()) {
+    async consumeWebauthnChallengeOnce(id, { accountId = null, tokenHash = null, purpose }, nowMs = Date.now()) {
+      if (purpose === 'sign_in') {
+        const { rows } = await q(
+          "DELETE FROM account_webauthn_challenges WHERE id = $1 AND purpose = 'sign_in' AND account_id IS NULL AND session_token_hash IS NULL RETURNING *",
+          [id]);
+        const row = rows[0];
+        if (!row) return null;
+        return Date.parse(iso(row.expires_at)) > nowMs ? webauthnChallengeFromRow(row) : null;
+      }
       // The challenge stays bound to the sign-in, not to one token: a remembered device-bound session rotates its
       // token on every unlock refresh, which can happen while the phone's passkey sheet is open.
       const client = await getPool().connect();

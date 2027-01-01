@@ -153,6 +153,7 @@ function createCharityPortalRoutes({
   verifyEmailChallenge = async () => false,
   portalUrl = 'https://verichar.net/charity',
   loadAccountSession = null,
+  loadAccountSessionFromRequest = null,
   revokeAccountSession = null,
   production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
   corsOrigins = null,
@@ -444,12 +445,43 @@ function createCharityPortalRoutes({
 
   function signInOptions() {
     return {
+      passkey: Boolean(loadAccountSessionFromRequest || loadAccountSession),
       xaman: Boolean(xamanClient),
       email: Boolean(emailSender),
       manual: true,
       walletNeedsXrp: false,
       labels: LABELS,
     };
+  }
+
+  async function handleAccountSessionBridge(request, response) {
+    if (!loadAccountSessionFromRequest && !loadAccountSession) {
+      return sendJson(response, 503, { error: 'charity_portal_unavailable' });
+    }
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    let accountToken = null;
+    if (loadAccountSessionFromRequest) {
+      const found = await loadAccountSessionFromRequest(request);
+      if (found && found.csrfFailed) return sendJson(response, 403, { error: 'csrf_check_failed' });
+      accountToken = found && found.token ? found.token : null;
+    } else {
+      try { accountToken = selectAccountToken(request); } catch (error) { return sendBridgeError(sendJson, response, error); }
+    }
+    if (!accountToken) return sendJson(response, 401, { error: 'unauthorized' });
+    let bridged;
+    try {
+      bridged = await accountBridge.resolve(accountToken, request);
+    } catch (error) {
+      return sendBridgeError(sendJson, response, error);
+    }
+    return establishSession(request, response, {
+      application: bridged.application,
+      privateData: bridged.privateData,
+      address: bridged.session.address,
+      authMethod: 'account',
+      nowMs: now(),
+    });
   }
 
   async function handleXamanStart(request, response) {
@@ -867,6 +899,7 @@ function createCharityPortalRoutes({
     if (path === '/v1/charity/xaman/finalize') return await postRoute(request, response, handleXamanFinalize, 'Xaman finalize'), true;
     if (path === '/v1/charity/email/start') return await postRoute(request, response, handleEmailStart, 'Email start'), true;
     if (path === '/v1/charity/email/verify') return await postRoute(request, response, handleEmailVerify, 'Email verify'), true;
+    if (path === '/v1/charity/account/session') return await postRoute(request, response, handleAccountSessionBridge, 'Account session bridge'), true;
 
     if (path === '/v1/public/needs') {
       if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

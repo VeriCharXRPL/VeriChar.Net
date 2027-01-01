@@ -263,11 +263,15 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   <h2>1. Sign in</h2>
   <p class="note">Start with your email or phone: no wallet needed. We text or email you a 6-digit code. The same code creates your account or signs you back in. You will then set a passcode and 2-step verification.</p>
   <label>I am a<select id="role"><option value="donor">Donor</option><option value="charity">Charity</option><option value="vendor">Vendor</option><option value="enterprise">Enterprise</option></select></label>
-  <div class="choices two" role="tablist" aria-label="How do you want to sign in?">
-   <button class="choice" type="button" role="tab" id="tabContact" aria-selected="true" aria-controls="panelContact"><b>Email or phone</b><span>A 6-digit code. Easiest.</span></button>
+  <div class="choices" role="tablist" aria-label="How do you want to sign in?">
+   <button class="choice" type="button" role="tab" id="tabPasskey" aria-selected="true" aria-controls="panelPasskey"><b>Passkey</b><span>Recommended · one tap</span></button>
+   <button class="choice" type="button" role="tab" id="tabContact" aria-selected="false" aria-controls="panelContact"><b>Email or phone</b><span>A 6-digit code. Easiest.</span></button>
    <button class="choice" type="button" role="tab" id="tabWallet" aria-selected="false" aria-controls="panelWallet"><b>Wallet (Xaman)</b><span>Sign with your XRPL wallet</span></button>
   </div>
-  <div class="panel" id="panelContact" role="tabpanel" aria-labelledby="tabContact">
+  <div class="panel" id="panelPasskey" role="tabpanel" aria-labelledby="tabPasskey">
+   <div class="btns"><button class="btn gold" type="button" id="passkeySignInBtn">Unlock with passkey</button></div>
+  </div>
+  <div class="panel" id="panelContact" role="tabpanel" aria-labelledby="tabContact" hidden>
    <div id="contactStep1">
     <div class="grid2">
      <label>Send my code by<select id="contactMethod"><option value="email">Email</option><option value="sms">Text message</option></select></label>
@@ -498,7 +502,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
-<script src="/assets/verichar-account.js" integrity="sha384-C5LCPL/GhAStAv3aNYcJAtR1O8veC0wsmAELzdxGhbparRAWZq7GyeGX8ueOxU7T"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-oCnPTPiKBlFV3R/hwLmRLtlai1PrjyCOZq3ONuOgmguFuUeLrCwWXLFKJYHIPFYM"></script>
+<script src="/assets/verichar-account.js" integrity="sha384-KzNydKHeHs6Gzgq5lP2Y2UzuerXQrPCDLtJ7iuB3XqF+hd/7oQpHr4+eriD1qmCP"></script>
 </body>
 </html>

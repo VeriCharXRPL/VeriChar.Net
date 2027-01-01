@@ -213,7 +213,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (sessionGuard && !sessionGuard(applicationId)) throw new Error('member_not_found');
       for (const [hash, s] of sessions) if (Date.parse(s.expiresAt) < nowMs) sessions.delete(hash);
       if (sessions.has(tokenHash)) throw new Error('session already exists');
-      if (!['wallet', 'email'].includes(authMethod)) throw new Error('invalid auth method');
+      if (!['wallet', 'email', 'account'].includes(authMethod)) throw new Error('invalid auth method');
       sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null, authMethod });
     },
     async getSession(tokenHash, nowMs = now()) {

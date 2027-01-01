@@ -771,7 +771,7 @@
       user: { id: userId ? bytes(userId) : rand(16), name: userName || 'VeriChar key vault', displayName: userName || 'VeriChar key vault' },
       ...(Array.isArray(excludeCredentials) && excludeCredentials.length ? { excludeCredentials: excludeCredentials.map((c) => ({ type: 'public-key', id: unb64u(c.id) })) } : {}),
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required', requireResidentKey: true },
       attestation: 'none',
       timeout: 120000,
       extensions: { prf: { eval: { first: typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt } } },

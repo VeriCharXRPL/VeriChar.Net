@@ -251,13 +251,64 @@
   // contact code -> passcode -> a different 2nd factor -> full session. The server answers the
   // same whether or not an account exists; the passcode and vault never leave this device.
   function pickTab(which) {
+    const p = which === 'passkey';
     const c = which === 'contact';
-    $('#tabContact').setAttribute('aria-selected', String(c)); $('#tabWallet').setAttribute('aria-selected', String(!c));
-    show('#panelContact', c); show('#panelWallet', !c);
+    const w = which === 'wallet';
+    if ($('#tabPasskey')) $('#tabPasskey').setAttribute('aria-selected', String(p));
+    $('#tabContact').setAttribute('aria-selected', String(c));
+    $('#tabWallet').setAttribute('aria-selected', String(w));
+    if ($('#panelPasskey')) show('#panelPasskey', p);
+    show('#panelContact', c);
+    show('#panelWallet', w);
     say('#signinMsg', '', '');
   }
+  if ($('#tabPasskey')) $('#tabPasskey').addEventListener('click', () => pickTab('passkey'));
   $('#tabContact').addEventListener('click', () => pickTab('contact'));
   $('#tabWallet').addEventListener('click', () => pickTab('wallet'));
+  if ($('#tabPasskey')) pickTab(Vault.passkeySupported() ? 'passkey' : 'contact');
+
+  let passkeySignInBusy = false;
+  if ($('#passkeySignInBtn')) {
+    $('#passkeySignInBtn').addEventListener('click', async () => {
+      if (passkeySignInBusy) return undefined;
+      if (!Vault.passkeySupported()) return say('#signinMsg', 'err', ERRORS.passkey_not_supported);
+      passkeySignInBusy = true;
+      $('#passkeySignInBtn').disabled = true;
+      say('#signinMsg', '', '');
+      try {
+        const o = await api('/v1/account/security/webauthn/signin/options', { method: 'POST', body: {} });
+        if (!o.ok || !o.body || !o.body.publicKey) {
+          return say('#signinMsg', 'err', errText(o.body, o.status));
+        }
+        const pk = o.body.publicKey;
+        let credential;
+        try {
+          const got = await navigator.credentials.get({ publicKey: {
+            challenge: b64uBytes(pk.challenge),
+            rpId: pk.rpId || PASSKEY_RP_ID,
+            timeout: pk.timeout || 120000,
+            userVerification: 'required',
+          } });
+          if (!got) { const e = new Error('cancelled'); e.name = 'NotAllowedError'; throw e; }
+          credential = Vault.assertionJSON(got);
+        } catch (e) {
+          return say('#signinMsg', 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+        }
+        const v = await api('/v1/account/security/webauthn/signin/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential } });
+        if (!v.ok || !v.body || v.body.signedIn !== true) {
+          return say('#signinMsg', 'err', v.status === 403 ? 'Could not confirm with your passkey.' : errText(v.body, v.status));
+        }
+        accountPasskeyOk = true;
+        say('#signinMsg', '', '');
+        return await refresh();
+      } catch (e) {
+        return say('#signinMsg', 'err', 'Could not confirm with your passkey.');
+      } finally {
+        passkeySignInBusy = false;
+        $('#passkeySignInBtn').disabled = false;
+      }
+    });
+  }
   let contactChallenge = null;
   // Cloudflare Turnstile bot check for POST /v1/account/contact/start (action account_contact_start).
   // Same widget and site key as the Charity Portal email form. Tokens are single-use, so the

@@ -2049,7 +2049,7 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { challengeId, publicKey: {
       challenge, rp: { id: cfg.rpId, name: cfg.rpName }, user: { id: webauthnUserId(ctx.account.id), name, displayName: name },
       pubKeyCredParams: wa.SUPPORTED_ALGS.map((alg) => ({ type: 'public-key', alg })), timeout: WEBAUTHN_CHALLENGE_TTL_MS, attestation: 'none',
-      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required', requireResidentKey: true },
       excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
     } });
   }
@@ -2142,6 +2142,137 @@ function createAccountSecurityRoutes({
     }
     await finishCredentialChange(ctx, patch);
     return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated });
+  }
+
+  async function handlePasskeySignInOptions(request, response) {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    const ipKey = clientIp(request);
+    if (!limiter.hit('wa-signin-opt:' + ipKey, 30).allowed) return err(response, 'rate_limited', 429);
+    const nowMs = now();
+    await store.pruneWebauthnChallenges(nowMs);
+    const challenge = randomBytes(32);
+    const challengeId = randomUUID();
+    await store.createWebauthnChallenge({
+      id: challengeId,
+      accountId: null,
+      tokenHash: null,
+      purpose: 'sign_in',
+      challengeHash: sha256(challenge),
+      createdAt: nowMs,
+      expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS,
+    });
+    return sendJson(response, 200, {
+      challengeId,
+      publicKey: {
+        challenge: challenge.toString('base64url'),
+        rpId: cfg.rpId,
+        timeout: WEBAUTHN_CHALLENGE_TTL_MS,
+        userVerification: 'required',
+      },
+    });
+  }
+
+  async function handlePasskeySignInVerify(request, response) {
+    const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    const ipKey = clientIp(request);
+    if (!limiter.hit('wa-signin-verify:' + ipKey, 20).allowed) return err(response, 'rate_limited', 429);
+    if (typeof body.challengeId !== 'string' || !UUID_RE.test(body.challengeId)) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    const nowMs = now();
+    const consumed = await store.consumeWebauthnChallenge(body.challengeId.toLowerCase(), { accountId: null, tokenHash: null, purpose: 'sign_in' }, nowMs);
+    if (!consumed) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    const challengeHash = Buffer.from(consumed.challengeHash, 'hex');
+    // Uniform answer for unknown, revoked, locked, or invalid credentials so callers cannot enumerate accounts.
+    const failed = () => err(response, 'passkey_signin_failed', 403);
+    const credId = body.credential && typeof body.credential.id === 'string' && /^[A-Za-z0-9_-]{22,1364}$/.test(body.credential.id) ? body.credential.id : null;
+    const stored = credId ? await store.getWebauthnCredential(credId) : null;
+    if (!stored || stored.revokedAt) return failed();
+    const account = await store.getAccountById(stored.accountId);
+    if (!account || account.deletedAt) return failed();
+    if (!limiter.hit('wa-signin-acct:' + account.id, 15).allowed) return err(response, 'rate_limited', 429);
+    const slot = await store.reservePasscodeAttempt(account.id, sec.PASSCODE_LOCKOUT_POLICY, nowMs);
+    if (!slot.allowed) return failed();
+    const uh = body.credential.response && body.credential.response.userHandle;
+    if (uh !== undefined && uh !== null && uh !== '') {
+      if (typeof uh !== 'string') return failed();
+      const expectedUh = Buffer.from(webauthnUserId(account.id), 'utf8');
+      const givenUh = Buffer.from(uh, 'utf8');
+      if (givenUh.length !== expectedUh.length || !timingSafeEqual(givenUh, expectedUh)) return failed();
+    }
+    let out;
+    try { out = wa.verifyAssertion(body.credential, { challengeHash, config: cfg, stored }); } catch (e) {
+      if (e instanceof wa.WebAuthnError) return failed();
+      throw e;
+    }
+    if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) {
+      return failed();
+    }
+    await store.clearPasscodeFailures(account.id, nowMs);
+    const freshAccount = (await store.getAccountById(account.id)) || account;
+
+    let deviceJkt = null;
+    let devicePublicJwk = null;
+    const webOrigin = Boolean(request && request.headers && request.headers.origin);
+    if (!webOrigin && request && request.headers && request.headers[DPOP_HEADER]) {
+      const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
+      if (!dp.ok) return err(response, dp.error, dp.status || 401);
+      deviceJkt = dp.proof.jkt;
+      devicePublicJwk = dp.proof.jwk;
+    }
+    const remembered = Boolean(!webOrigin && deviceJkt && ['charity', 'vendor', 'donor'].includes(freshAccount.role));
+    const absMs = remembered ? (nowMs + absTtlMs) : null;
+    const expMs = remembered ? Math.min(nowMs + idleTtlMs, absMs) : (nowMs + SESSION_TTL_MS);
+    const token = 'vcas_' + randomBytes(32).toString('hex');
+    const tokenHash = sha256(token);
+    await store.createSession({
+      tokenHash,
+      familyId: randomUUID(),
+      accountId: freshAccount.id,
+      passcodeOk: true,
+      secondFactorOk: true,
+      deviceJkt,
+      devicePublicJwk,
+      remembered,
+      webOrigin,
+      createdAt: nowMs,
+      signedInAt: nowMs,
+      refreshRotated: false,
+      lastSeenAt: nowMs,
+      absoluteExpiresAt: absMs,
+      expiresAt: expMs,
+    });
+    await store.updateSession(tokenHash, {
+      passcodeOk: true,
+      secondFactorOk: true,
+      steppedUpAt: nowMs,
+      passkeySteppedUpAt: nowMs,
+    });
+    if (response && !deviceJkt) setSessionCookie(request, response, token);
+    return sendJson(response, 200, {
+      signedIn: true,
+      method: 'passkey',
+      token,
+      expiresAt: new Date(expMs).toISOString(),
+      absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+      remembered,
+      deviceBound: Boolean(deviceJkt),
+      session: {
+        passcodeOk: true,
+        secondFactorOk: true,
+        expiresAt: new Date(expMs).toISOString(),
+        absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+        remembered,
+        deviceBound: Boolean(deviceJkt),
+        stepUpFresh: true,
+      },
+      ...(await statusView(freshAccount)),
+    });
   }
 
   async function handleLogout(request, response) {
@@ -2271,6 +2402,8 @@ function createAccountSecurityRoutes({
     'POST /v1/account/security/webauthn/credentials/revoke': handlePasskeyRevoke,
     'POST /v1/account/security/webauthn/step-up/options': handlePasskeyStepUpOptions,
     'POST /v1/account/security/webauthn/step-up/verify': handlePasskeyStepUpVerify,
+    'POST /v1/account/security/webauthn/signin/options': handlePasskeySignInOptions,
+    'POST /v1/account/security/webauthn/signin/verify': handlePasskeySignInVerify,
     'POST /v1/account/contact/start': handleContactStart,
     'POST /v1/account/contact/reverify': handleContactReverify,
     'POST /v1/account/contact/reverify/finish': handleContactReverifyFinish,
@@ -2328,6 +2461,23 @@ function createAccountSecurityRoutes({
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;
     const ctx = await loadSession(token, request, { viaCookie: false });
     return ctx && !ctx.authError ? ctx : null;
+  };
+  handleAccount.loadAccountSessionFromRequest = async (request) => {
+    if (!request || !request.headers) return null;
+    const candidates = [];
+    if (request.headers['x-verichar-account-session']) candidates.push(extractToken(request, 'x-verichar-account-session'));
+    if (request.headers.authorization) candidates.push(extractToken(request, 'authorization'));
+    const cookie = readSessionCookie(request);
+    if (cookie) {
+      if (!cookieCsrfAllowed(request)) return { csrfFailed: true };
+      candidates.push({ token: cookie, viaCookie: true, csrfFailed: false });
+    }
+    for (const ext of candidates) {
+      if (!ext || ext.csrfFailed || !ext.token) continue;
+      const ctx = await loadSession(ext.token, request, { viaCookie: Boolean(ext.viaCookie) });
+      if (ctx && !ctx.authError) return { token: ext.token, ctx };
+    }
+    return null;
   };
   handleAccount.revokeAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;

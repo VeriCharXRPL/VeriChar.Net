@@ -699,9 +699,16 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
      <p class="sub">Use the details from your VeriChar charity application. No password. Signing in never sends money and never costs a fee.</p>
 
      <div class="choices" role="tablist" aria-label="Ways to sign in">
+      <button type="button" role="tab" class="choice" id="tabPasskey" data-method="passkey" aria-selected="true" tabindex="0" aria-controls="passkeyPanel"><b>Passkey</b><span>Recommended · one tap</span></button>
       <button type="button" role="tab" class="choice" id="tabXaman" data-method="xaman" aria-selected="false" tabindex="-1" aria-controls="xamanPanel"><b>Xaman app</b><span>Recommended · one tap</span></button>
-      <button type="button" role="tab" class="choice" id="tabEmail" data-method="email" aria-selected="true" tabindex="0" aria-controls="emailPanel"><b>Email code</b><span>View and draft only</span></button>
+      <button type="button" role="tab" class="choice" id="tabEmail" data-method="email" aria-selected="false" tabindex="-1" aria-controls="emailPanel"><b>Email code</b><span>View and draft only</span></button>
       <button type="button" role="tab" class="choice" id="tabManual" data-method="manual" aria-selected="false" aria-controls="manualPanel"><b>Advanced</b><span>Paste a signature</span></button>
+     </div>
+
+     <!-- Passkey (no EIN) -->
+     <div class="panel" id="passkeyPanel" role="tabpanel" aria-labelledby="tabPasskey">
+      <div class="btns" style="margin-top:12px"><button class="btn gold big" type="button" id="passkeyBtn">Unlock with passkey</button></div>
+      <div id="passkeyMsg" aria-live="polite"></div>
      </div>
 
      <!-- One-tap Xaman -->
@@ -733,7 +740,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
      </div>
 
      <!-- Email code -->
-     <div class="panel" id="emailPanel" role="tabpanel" aria-labelledby="tabEmail">
+     <div class="panel" id="emailPanel" role="tabpanel" aria-labelledby="tabEmail" hidden>
       <div id="emailOff" class="msg warn" hidden>Email sign-in is not switched on for this server yet. Please use the Xaman app or the advanced option.</div>
       <form id="emailForm" novalidate>
        <label class="f">Contact email <small>The email on your VeriChar application.</small>
@@ -1024,7 +1031,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
 <script src="/assets/qrcode-generator-1.4.4.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k"></script>
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-oCnPTPiKBlFV3R/hwLmRLtlai1PrjyCOZq3ONuOgmguFuUeLrCwWXLFKJYHIPFYM"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script src="/assets/verichar-safe-url.js" integrity="sha384-prw8Cfe2h7JV3z68O5LAiDUyTy/w2yj93gqiMExPqE18cGjNn7XklWYC8R6Vvyre"></script>
 <script id="vc-charity">
@@ -1272,10 +1279,11 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
   }
 
   // ---------- sign-in methods ----------
-  const METHODS = ['xaman', 'email', 'manual'];
+  const METHODS = ['passkey', 'xaman', 'email', 'manual'];
   function selectMethod(method, focus) {
     METHODS.forEach((m) => {
       const tab = $('#tab' + m[0].toUpperCase() + m.slice(1));
+      if (!tab) return;
       const on = m === method;
       tab.setAttribute('aria-selected', String(on));
       tab.tabIndex = on ? 0 : -1;
@@ -1288,10 +1296,67 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     tab.addEventListener('click', () => selectMethod(tab.dataset.method));
     tab.addEventListener('keydown', (e) => {
       const i = METHODS.indexOf(tab.dataset.method);
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); selectMethod(METHODS[(i + 1) % 3], true); }
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); selectMethod(METHODS[(i + 2) % 3], true); }
+      const n = METHODS.length;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); selectMethod(METHODS[(i + 1) % n], true); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); selectMethod(METHODS[(i + n - 1) % n], true); }
     });
   });
+
+  // ---------- one-tap passkey sign-in (no EIN) ----------
+  let passkeySignInBusy = false;
+  function b64uToBytes(t) {
+    const s = atob(String(t || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(t || '').length + 3) % 4));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  }
+  if ($('#passkeyBtn')) {
+    $('#passkeyBtn').addEventListener('click', async () => {
+      if (passkeySignInBusy) return undefined;
+      if (typeof PublicKeyCredential === 'undefined' || !navigator.credentials || !navigator.credentials.get) {
+        return showMsg($('#passkeyMsg'), 'err', 'This browser does not support passkeys.');
+      }
+      passkeySignInBusy = true;
+      $('#passkeyBtn').disabled = true;
+      showMsg($('#passkeyMsg'), '', '');
+      try {
+        const o = await api('/v1/account/security/webauthn/signin/options', { method: 'POST', body: {} });
+        if (!o.ok || !o.body || !o.body.publicKey) {
+          return showMsg($('#passkeyMsg'), 'err', errorText(o.body, o.status));
+        }
+        const pk = o.body.publicKey;
+        let credential;
+        try {
+          const got = await navigator.credentials.get({ publicKey: {
+            challenge: b64uToBytes(pk.challenge),
+            rpId: pk.rpId || PASSKEY_RP_ID,
+            timeout: pk.timeout || 120000,
+            userVerification: 'required',
+          } });
+          if (!got) { const e = new Error('cancelled'); e.name = 'NotAllowedError'; throw e; }
+          credential = Vault.assertionJSON(got);
+        } catch (e) {
+          return showMsg($('#passkeyMsg'), 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+        }
+        const v = await api('/v1/account/security/webauthn/signin/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential } });
+        if (!v.ok || !v.body || v.body.signedIn !== true) {
+          return showMsg($('#passkeyMsg'), 'err', v.status === 403 ? 'Could not confirm with your passkey.' : errorText(v.body, v.status));
+        }
+        const portal = await api('/v1/charity/account/session', { method: 'POST', body: {} });
+        if (!portal.ok || !portal.body || !portal.body.session || !portal.body.charity) {
+          return showMsg($('#passkeyMsg'), 'err', errorText(portal.body, portal.status));
+        }
+        showMsg($('#passkeyMsg'), 'ok', 'Signed in.');
+        signedIn(portal.body);
+        render();
+        await refreshAll();
+        return undefined;
+      } catch (e) {
+        return showMsg($('#passkeyMsg'), 'err', 'Could not confirm with your passkey.');
+      } finally {
+        passkeySignInBusy = false;
+        $('#passkeyBtn').disabled = false;
+      }
+    });
+  }
   $$('[data-goto]').forEach((b) => b.addEventListener('click', () => selectMethod(b.dataset.goto, true)));
   $('#haveWallet').addEventListener('click', () => {
     $('#haveWalletNote').hidden = false;
@@ -1307,7 +1372,7 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#xamanForm').hidden = !$('#xamanWait').hidden || !options.xaman;
     $('#emailOff').hidden = Boolean(options.email);
     $('#emailForm').hidden = !options.email;
-    const preferred = 'email'; // Brianne (Dec 13, 2026): Email code is the default sign-in tab
+    const preferred = (options.passkey !== false && typeof PublicKeyCredential !== 'undefined' && navigator.credentials) ? 'passkey' : 'email';
     if (keepMethod === true) return;
     if (!$('#xamanWait').hidden) return; // a Xaman sign-in is already in progress
     selectMethod(preferred);

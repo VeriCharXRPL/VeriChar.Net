@@ -136,6 +136,62 @@ export function passkeysSupported(): boolean {
   try { return isSupported(); } catch { return false; }
 }
 
+export type PasskeySignInResult =
+  | { ok: true; token: string; expiresAt: string; status: SecurityStatus }
+  | { ok: false; cancelled?: boolean; message: string };
+
+/**
+ * Signed-out one-tap passkey sign-in (discoverable credential, usernameless).
+ * Creates a full, device-bound session on the server in one prompt.
+ * Never throws on cancel, missing passkey, offline, or 5xx: returns { ok: false, message } so the screen can fall back cleanly.
+ */
+export async function signInWithPasskey(api: ApiClient): Promise<PasskeySignInResult> {
+  if (!passkeysSupported()) {
+    return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  }
+  let options;
+  try {
+    options = await api.passkeySignInOptions();
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, message: plain(e.code) };
+    return { ok: false, message: 'Could not confirm with your passkey.' };
+  }
+  const pk = options.publicKey;
+  if (!pk || pk.rpId !== PASSKEY_RP_ID) return { ok: false, message: 'Could not confirm with your passkey.' };
+  let got;
+  try {
+    got = await get({
+      challenge: pk.challenge,
+      rpId: PASSKEY_RP_ID,
+      timeout: pk.timeout,
+      userVerification: 'required',
+    });
+  } catch (e) {
+    const text = e && typeof e === 'object'
+      ? `${String((e as { code?: unknown }).code ?? '')} ${String((e as { message?: unknown }).message ?? '')}`
+      : String(e ?? '');
+    const cancelled = /cancel/i.test(text);
+    const message = cancelled
+      ? 'The passkey prompt was cancelled.'
+      : 'Could not confirm with your passkey.';
+    return { ok: false, cancelled, message: message + promptDiagnostic(e) };
+  }
+  if (!got) return { ok: false, cancelled: true, message: 'The passkey prompt was cancelled.' };
+  try {
+    const verified = await api.passkeySignInVerify(options.challengeId, credentialForServer(got as unknown as Json, 'get'));
+    if (!verified || !verified.signedIn || !verified.token || !verified.expiresAt) {
+      return { ok: false, message: 'Could not confirm with your passkey.' };
+    }
+    return { ok: true, token: verified.token, expiresAt: verified.expiresAt, status: verified };
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.code === 'passkey_signin_failed') return { ok: false, message: 'Could not confirm with your passkey.' };
+      return { ok: false, message: plain(e.code) };
+    }
+    return { ok: false, message: 'Could not confirm with your passkey.' };
+  }
+}
+
 export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
   const options = await api.passkeyStepUpOptions();
