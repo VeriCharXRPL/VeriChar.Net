@@ -177,6 +177,17 @@ async function judgeNoLastLedger(ledger, facts) {
   return { kind: 'pending' };
 }
 
+/** True only when the node has every ledger from the gift's start through LastLedgerSequence. */
+async function lastLedgerHistoryCovers(ledger, reqRecord, lastLedgerSequence) {
+  if (!ledger || typeof ledger.historyCovers !== 'function' || !Number.isInteger(reqRecord.startLedgerIndex)) return false;
+  try {
+    return (await ledger.historyCovers(reqRecord.startLedgerIndex, lastLedgerSequence)) === true;
+  } catch {
+    // Without readable history, absence of the transaction proves nothing.
+    return false;
+  }
+}
+
 /** LastLedgerSequence path only. Returns the failure reason or null. */
 async function ledgerWaitEnded({ ledger }, reqRecord, found) {
   if (!Number.isInteger(found.lastLedgerSequence) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return null;
@@ -186,7 +197,19 @@ async function ledgerWaitEnded({ ledger }, reqRecord, found) {
   } catch {
     throw new LedgerUnavailable('testnet_unavailable');
   }
-  return current >= found.lastLedgerSequence ? 'LastLedgerSequence passed' : null;
+  if (!(current >= found.lastLedgerSequence)) return null;
+  if (!(await lastLedgerHistoryCovers(ledger, reqRecord, found.lastLedgerSequence))) return null;
+  // The transaction may have become visible since the first lookup. Let the next check handle it.
+  if (found.hash) {
+    let again;
+    try {
+      again = await lookupHash(ledger, found.hash);
+    } catch {
+      return null;
+    }
+    if (again && (again.status === 'ok' || again.status === 'failed' || again.status === 'not_escrow_create')) return null;
+  }
+  return 'LastLedgerSequence passed';
 }
 
 function factsFromRecord(reqRecord) {
@@ -232,6 +255,7 @@ module.exports = {
   startLedgerIndex,
   tracksLedgerWait,
   ledgerWaitEnded,
+  lastLedgerHistoryCovers,
   decodeSignedEscrow,
   isNoLastLedger,
   judgeNoLastLedger,

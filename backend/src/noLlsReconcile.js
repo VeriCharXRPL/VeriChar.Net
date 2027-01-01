@@ -12,7 +12,7 @@
  */
 
 const { verifySignedTxPayload } = require('./xamanSignIn');
-const { prepareNoLls, judgeNoLastLedger, factsFromRecord, LedgerUnavailable } = require('./escrowLedgerWait');
+const { prepareNoLls, judgeNoLastLedger, factsFromRecord, lastLedgerHistoryCovers, LedgerUnavailable } = require('./escrowLedgerWait');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { shippingSnapshotOf } = require('./shippingTiers');
 
@@ -170,14 +170,7 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     if (!Number.isInteger(lls) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return 'pending';
     const current = await ledger.validatedLedgerIndex();
     if (current >= lls) {
-      let covered = false;
-      try {
-        if (typeof ledger.historyCovers === 'function' && Number.isInteger(reqRecord.startLedgerIndex)) {
-          covered = await ledger.historyCovers(reqRecord.startLedgerIndex, lls);
-        }
-      } catch {
-        throw new LedgerUnavailable('testnet_unavailable');
-      }
+      const covered = await lastLedgerHistoryCovers(ledger, reqRecord, lls);
       const again = await linkByHash(reqRecord, hash);
       if (again) return again;
       return covered === true ? release(reqRecord) : 'pending';

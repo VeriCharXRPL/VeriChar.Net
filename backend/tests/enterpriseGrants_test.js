@@ -315,6 +315,68 @@ describe('Enterprise wallet link and grants with Xaman', () => {
     const again = await startGrant(ent.token, need);
     assert.equal(again.status, 201, 'the reservation is released: ' + JSON.stringify(again.body));
   });
+  for (const withHash of [true, false]) {
+    it('enterprise finish keeps a passed LastLedgerSequence pending until ledger history is complete' + (withHash ? '' : ', without a transaction hash'), async () => {
+      const need = await publishNeed();
+      const r = await startGrant(ent.token, need);
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      const id = r.body.grant.id;
+      const payload = xaman.last();
+      const finish = () => call('POST', '/v1/enterprise/grants/' + id + '/finish', { token: ent.token, body: {} });
+      const lls = ledger.ledgerIndex + 10;
+      const tx = { ...payload.body.txjson, Account: company.classicAddress, Sequence: 91, Fee: '12', SigningPubKey: company.publicKey, LastLedgerSequence: lls };
+      const blob = company.sign(tx).tx_blob;
+      xaman.signTx(payload.uuid, { txid: withHash ? require('xrpl').hashes.hashSignedTx(blob).toUpperCase() : null, account: company.classicAddress, dispatched: 'terQUEUED' });
+      xaman.payloads.get(payload.uuid).response.hex = blob;
+
+      const start = (await donorStore.getRequest(id)).startLedgerIndex;
+      let complete = 'empty';
+      let fail = false;
+      const real = require('../src/deliveryLedger').createDeliveryLedger({
+        openClient: async () => ({
+          isConnected: () => false,
+          async request(q) {
+            if (q.command === 'server_info') {
+              if (fail) throw new Error('history unavailable');
+              return { result: { info: { complete_ledgers: complete } } };
+            }
+            if (q.command === 'ledger') return { result: { ledger_index: ledger.ledgerIndex } };
+            throw new Error('unexpected ' + q.command);
+          },
+        }),
+      });
+      const original = ledger.historyCovers;
+      const initial = ledger.ledgerIndex;
+      ledger.historyCovers = (...args) => real.historyCovers(...args);
+      ledger.ledgerIndex = lls + 1;
+      try {
+        for (const history of [start + '-' + (lls - 1), (start + 1) + '-' + (lls + 1), start + '-' + (start + 1) + ',' + (start + 3) + '-' + (lls + 1), 'empty']) {
+          complete = history;
+          const waiting = await finish();
+          assert.deepEqual([waiting.status, waiting.body.state], [202, 'waiting_for_ledger'], history + ': ' + JSON.stringify(waiting.body));
+          assert.equal((await donorStore.getRequest(id)).xamanHold, true);
+        }
+        fail = true;
+        const unavailable = await finish();
+        assert.deepEqual([unavailable.status, unavailable.body.state], [202, 'waiting_for_ledger'], JSON.stringify(unavailable.body));
+        fail = false;
+        const blocked = await startGrant(ent.token, need);
+        assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+        assert.equal(blocked.body.error, 'need_reserved');
+
+        complete = start + '-' + lls;
+        const ended = await finish();
+        assert.deepEqual([ended.status, ended.body.error], [409, 'escrow_tx_failed'], JSON.stringify(ended.body));
+        assert.equal((await donorStore.getRequest(id)).xamanHold, false);
+        clock += 1000;
+        const again = await startGrant(ent.token, need);
+        assert.equal(again.status, 201, JSON.stringify(again.body));
+      } finally {
+        ledger.historyCovers = original;
+        ledger.ledgerIndex = initial;
+      }
+    });
+  }
   it('no-LLS: an enterprise grant stays pending past 1000 ledgers and ends when its Sequence is used', async () => {
     const need = await publishNeed();
     const r = await startGrant(ent.token, need);
