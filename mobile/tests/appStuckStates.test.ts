@@ -382,6 +382,7 @@ test('Companion returns to sign-in when the server ends the session during first
 
 test('VeriPro returns directly to sign-in when Xaman declines', async () => {
   await withApp('veripro', async (h) => {
+    await h.tap('Open menu');
     await h.tap('Sign in');
     await h.tap('Sign in with Xaman');
     assert.match(h.text(), /I've signed, continue/);

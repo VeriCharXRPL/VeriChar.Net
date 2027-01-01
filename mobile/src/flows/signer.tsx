@@ -83,6 +83,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
   const session = useMemo(() => createXamanSession({
     persistActiveResults: true,
     migrateActive: migrateXamanPending,
+    ownsActive: (rec) => rec.ctx?.screen !== 'veripro-signin' && rec.kind !== 'portal',
     save: async (rec) => { pendingRef.current = rec; await saveItem('vc.xamanPending', JSON.stringify(rec)); },
     identity: async () => {
       const current = identityRef.current;
