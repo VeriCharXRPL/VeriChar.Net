@@ -301,7 +301,7 @@ export function escrowStatusLine(v: EscrowView | null): string {
   if (v.latestProof?.status === 'pending') return 'Drop-off proof sent. Waiting for confirmation.';
   if (v.latestProof?.status === 'disputed') return 'A problem was reported with this delivery.';
   if (v.escrow.status === 'funded') return 'Funds are locked for this job. Send the drop-off proof when the work is done.';
-  return 'Status: ' + v.escrow.status + '.';
+  return 'Status: ' + v.escrow.status;
 }
 
 export function gateCopy(code: string): string | null {

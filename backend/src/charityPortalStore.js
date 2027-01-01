@@ -342,6 +342,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     bindFundingStores(sources) {
       Object.assign(fundingSources, sources);
     },
+    deleteSessionsForApplication(applicationId) {
+      for (const [hash, s] of sessions) if (s.applicationId === applicationId) sessions.delete(hash);
+    },
     memoryClaimLimitReached(memberId) {
       let active = 0;
       for (const n of needs.values()) {

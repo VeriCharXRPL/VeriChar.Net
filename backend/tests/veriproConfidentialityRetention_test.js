@@ -50,7 +50,7 @@ for (const [mode, pgUrl] of modes) {
 
         if (c.pool) {
           await assert.rejects(c.pool.query(
-            'UPDATE pro_confidentiality_acceptances SET member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2 WHERE member_id=$1',
+            "UPDATE pro_confidentiality_acceptances SET member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef' WHERE member_id=$1",
             [pro.id, fp]));
           await assert.rejects(c.pool.query('DELETE FROM veripro_members WHERE id=$1', [pro.id]));
 
@@ -59,15 +59,16 @@ for (const [mode, pgUrl] of modes) {
             ["accepted_text=NULL", []],
             ["member_id=NULL, account=NULL, accepted_text=NULL", []],
             ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint='bad'", []],
-            ["account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, account=NULL, platform=NULL, account_fingerprint=$2", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, version='2'", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, platform='android'", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2", [fp]],
+            ["account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef'", [fp]],
+            ["member_id=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef'", [fp]],
+            ["member_id=NULL, account=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef', version='2'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef', platform='android'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef'", [fp]],
             ["platform=NULL", []],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, accepted_at=NOW()+INTERVAL '1 day'", [fp]],
-            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, text_sha256=repeat('a',64)", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef', accepted_at=NOW()+INTERVAL '1 day'", [fp]],
+            ["member_id=NULL, account=NULL, accepted_text=NULL, platform=NULL, account_fingerprint=$2, account_fingerprint_key_id='0123456789abcdef', text_sha256=repeat('a',64)", [fp]],
           ];
           for (const [set, args] of attempts) {
             const client = await c.pool.connect();
@@ -89,7 +90,7 @@ for (const [mode, pgUrl] of modes) {
         }
 
         const { run } = require('../scripts/veriproMembers');
-        await assert.rejects(run(['delete', pro.id], c.veriproStore, () => {}), /Usage/);
+        await assert.rejects(run(['delete', pro.id, '--confirm', 'NO'], c.veriproStore, () => {}), /Usage/);
         assert.ok(await c.veriproStore.getMember(pro.id));
         await run(['delete', pro.id, '--confirm', 'DELETE'], c.veriproStore, () => {});
         assert.equal(await c.veriproStore.getMember(pro.id), null);
@@ -106,6 +107,7 @@ for (const [mode, pgUrl] of modes) {
         const sort = (r) => Object.fromEntries(Object.entries(r).sort(([a], [b]) => a.localeCompare(b)));
         assert.deepEqual(sort(found[0]), sort({
           memberId: null, account: null, accountFingerprint: fp,
+          accountFingerprintKeyId: require('../src/sealedRecordKey').sealedKeyId(Buffer.from(process.env.APPLICATION_DATA_KEY, 'hex')).toString('hex'),
           version: before.version, textSha256: before.textSha256, text: null,
           acceptedAt: before.acceptedAt, platform: null,
         }));
@@ -120,7 +122,7 @@ for (const [mode, pgUrl] of modes) {
           assert.equal(rows[0].accepted_text, null);
           assert.equal(rows[0].platform, null);
           assert.deepEqual(Object.entries(rows[0]).filter(([, v]) => v !== null).map(([k]) => k).sort(),
-            ['accepted_at', 'account_fingerprint', 'text_sha256', 'version']);
+            ['accepted_at', 'account_fingerprint', 'account_fingerprint_key_id', 'text_sha256', 'version']);
           const all = JSON.stringify((await c.pool.query('SELECT * FROM pro_confidentiality_acceptances')).rows);
           assert.equal(all.includes(pro.address), false);
           assert.equal(all.includes(pro.id), false);
@@ -128,6 +130,7 @@ for (const [mode, pgUrl] of modes) {
           const attempts = [
             "UPDATE pro_confidentiality_acceptances SET account_fingerprint=repeat('b',128) WHERE account_fingerprint=$1",
             "UPDATE pro_confidentiality_acceptances SET platform='android' WHERE account_fingerprint=$1",
+            "UPDATE pro_confidentiality_acceptances SET account_fingerprint_key_id=repeat('b',16) WHERE account_fingerprint=$1",
             "UPDATE pro_confidentiality_acceptances SET member_id='restored', account='restored', accepted_text='restored', account_fingerprint=NULL WHERE account_fingerprint=$1",
             "UPDATE pro_confidentiality_acceptances SET account=NULL, accepted_text=NULL, member_id=NULL WHERE account_fingerprint=$1",
             "DELETE FROM pro_confidentiality_acceptances WHERE account_fingerprint=$1",

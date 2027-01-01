@@ -207,3 +207,8 @@ test('VeriPro sign-in asks Xaman to return directly to the VeriPro app', async (
   assert.deepEqual(JSON.parse(calls[0]!.body!), { client: 'veripro-mobile' });
   assert.deepEqual(parseXamanReturn('veripro://xaman/return?k=portal&r=' + started.requestId), { kind: 'portal', requestId: started.requestId });
 });
+
+test('mobile escrow status matches the web status format', () => {
+  const view = { needId: 'need', jobStatus: 'funded', escrowEligible: true, escrow: { status: 'pending' } } as unknown as Parameters<typeof escrowStatusLine>[0];
+  assert.equal(escrowStatusLine(view), 'Status: pending');
+});

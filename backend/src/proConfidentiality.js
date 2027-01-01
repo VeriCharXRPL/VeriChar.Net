@@ -23,18 +23,49 @@ function isCurrentAcceptance(record, memberId, agreement = CURRENT_AGREEMENT) {
     && sha256(record.text) === record.textSha256);
 }
 
+const xrpl = require('xrpl');
+const { sealedKeyId } = require('./sealedRecordKey');
+
+function normalizeConfidentialityAddress(account) {
+  if (typeof account !== 'string') throw new TypeError('invalid_wallet_address');
+  const value = account.trim();
+  if (xrpl.isValidClassicAddress(value)) return value;
+  if (xrpl.isValidXAddress(value)) {
+    try { return xrpl.xAddressToClassicAddress(value).classicAddress; } catch { /* rejected below */ }
+  }
+  throw new TypeError('invalid_wallet_address');
+}
+
 // Domain-separated key derived from the existing server-side application data key.
-function confidentialityFingerprint(account, applicationKey) {
+function confidentialityFingerprintRecord(account, applicationKey) {
+  const address = normalizeConfidentialityAddress(account);
   const master = applicationKey === undefined ? getApplicationDataKey()
     : Buffer.isBuffer(applicationKey) && applicationKey.length === 32 ? applicationKey
       : getApplicationDataKey(applicationKey);
   const key = Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), 'verichar deleted pro confidentiality v1', 64));
-  return createHmac('sha512', key).update(String(account), 'utf8').digest('hex');
+  return {
+    fingerprint: createHmac('sha512', key).update(address, 'utf8').digest('hex'),
+    keyId: sealedKeyId(master).toString('hex'),
+  };
+}
+
+function confidentialityFingerprint(account, applicationKey) {
+  return confidentialityFingerprintRecord(account, applicationKey).fingerprint;
+}
+
+function confidentialityFingerprintRecords(account) {
+  const address = normalizeConfidentialityAddress(account);
+  const { current, previous } = getApplicationDataKeys();
+  return [current, previous].filter(Boolean).map((key) => confidentialityFingerprintRecord(address, key));
 }
 
 function confidentialityFingerprints(account) {
-  const { current, previous } = getApplicationDataKeys();
-  return [current, previous].filter(Boolean).map((key) => confidentialityFingerprint(account, key));
+  return confidentialityFingerprintRecords(account).map((r) => r.fingerprint);
+}
+
+function matchesConfidentialityFingerprint(record, candidates) {
+  return candidates.some((c) => (record.keyId == null || record.keyId === c.keyId)
+    && sameFingerprint(c.fingerprint, record.fingerprint));
 }
 
 function sameFingerprint(a, b) {
@@ -42,4 +73,5 @@ function sameFingerprint(a, b) {
   return timingSafeEqual(Buffer.from(a), Buffer.from(b));
 }
 
-module.exports = { CURRENT_AGREEMENT, isCurrentAcceptance, sha256, confidentialityFingerprint, confidentialityFingerprints, sameFingerprint };
+module.exports = { CURRENT_AGREEMENT, isCurrentAcceptance, sha256, confidentialityFingerprint, confidentialityFingerprints, sameFingerprint, normalizeConfidentialityAddress,
+  confidentialityFingerprintRecord, confidentialityFingerprintRecords, matchesConfidentialityFingerprint };

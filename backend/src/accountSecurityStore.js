@@ -288,6 +288,7 @@ function handoffOperations(run) {
 }
 
 function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
+  let veriproStore = null;
   const accounts = new Map();
   const byRoleAddress = new Map();
   const byContact = new Map();
@@ -432,11 +433,13 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
       for (const [id, c] of contactCodes) if (Date.parse(c.expiresAt) < beforeMs) { contactCodes.delete(id); n += 1; }
       return n;
     },
+    bindVeriProStore(store) { veriproStore = store; },
     async deleteAccount(accountId, { reason = 'user_request' } = {}, nowMs = now()) {
       if (!DELETION_REASONS.includes(reason)) throw new Error('unknown deletion reason');
       // Synchronous body: atomic in one event-loop turn. Push devices live in the push store (the API revokes them).
       const a = accounts.get(accountId);
       if (!a || a.deletedAt) return null;
+      if (a.address && veriproStore) veriproStore.deleteMemberForWallet(a.address);
       const t = iso(nowMs);
       if (a.address) byRoleAddress.delete(a.role + ':' + a.address);
       if (a.contactHash) byContact.delete(a.role + ':' + a.contactMethod + ':' + a.contactHash);
@@ -1039,6 +1042,11 @@ function createPgAccountSecurityStore({ pool } = {}) {
         const { rows } = await client.query('UPDATE account_security SET address = NULL, contact_method = NULL, contact_hash = NULL, contact_enc = NULL, contact_verified_at = NULL, address_linked_at = NULL, '
           + nulls.join(', ') + ", failed_passcode_attempts = 0, recovery_code_hashes = '[]'::jsonb, deleted_at = $2, deletion_reason = $3, updated_at = $2 WHERE account_id = $1 RETURNING *",
           [accountId, t, reason]);
+        if (before.address) {
+          const deletion = require('./veriproDeletion');
+          const members = await deletion.linkedPgMembers(client, before.address);
+          for (const id of members) await deletion.deletePgMember(client, id);
+        }
         await client.query('COMMIT');
         return { account: accountFromRow(rows[0]), revokedSessions: s.rowCount, revokedDevices: d.rowCount };
       } catch (e) {

@@ -13,6 +13,28 @@ CREATE TABLE IF NOT EXISTS pro_confidentiality_acceptances (
 );
 
 ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint TEXT;
+ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint_key_id TEXT;
+ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'veripro_members'::regclass
+             AND attname = 'xrpl_address' AND attnotnull) THEN
+    ALTER TABLE veripro_members ALTER COLUMN xrpl_address DROP NOT NULL;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'veripro_members'::regclass
+                 AND conname = 'veripro_members_deleted_address_check') THEN
+    ALTER TABLE veripro_members ADD CONSTRAINT veripro_members_deleted_address_check
+      CHECK ((deleted_at IS NULL AND xrpl_address IS NOT NULL) OR (deleted_at IS NOT NULL AND xrpl_address IS NULL));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'pro_confidentiality_acceptances'::regclass
+                 AND conname = 'pro_confidentiality_acceptances_key_id_check') THEN
+    ALTER TABLE pro_confidentiality_acceptances ADD CONSTRAINT pro_confidentiality_acceptances_key_id_check CHECK (
+      account_fingerprint_key_id IS NULL
+      OR (account_fingerprint IS NOT NULL AND account_fingerprint_key_id ~ '^[0-9a-f]{16}$'));
+  END IF;
+END
+$$;
 
 DO $$
 BEGIN
@@ -78,7 +100,7 @@ END
 $$;
 
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_write_once() RETURNS trigger AS $$
-DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'platform', 'account_fingerprint'];
+DECLARE scrubbed_columns TEXT[] := ARRAY['member_id', 'account', 'accepted_text', 'platform', 'account_fingerprint', 'account_fingerprint_key_id'];
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF OLD.member_id IS NOT NULL
@@ -86,12 +108,15 @@ BEGIN
        AND OLD.accepted_text IS NOT NULL
        AND OLD.platform IS NOT NULL
        AND OLD.account_fingerprint IS NULL
+       AND OLD.account_fingerprint_key_id IS NULL
        AND NEW.member_id IS NULL
        AND NEW.account IS NULL
        AND NEW.accepted_text IS NULL
        AND NEW.platform IS NULL
        AND NEW.account_fingerprint IS NOT NULL
        AND NEW.account_fingerprint ~ '^[0-9a-f]{128}$'
+       AND NEW.account_fingerprint_key_id IS NOT NULL
+       AND NEW.account_fingerprint_key_id ~ '^[0-9a-f]{16}$'
        AND (to_jsonb(NEW) - scrubbed_columns) = (to_jsonb(OLD) - scrubbed_columns) THEN
       RETURN NEW;
     END IF;
@@ -123,8 +148,8 @@ $$;
 -- Serialize acceptance inserts with member deletion.
 CREATE OR REPLACE FUNCTION pro_confidentiality_acceptances_insert() RETURNS trigger AS $$
 BEGIN
-  PERFORM 1 FROM veripro_members WHERE id = NEW.member_id FOR SHARE;
-  IF NOT FOUND OR NEW.account_fingerprint IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL OR NEW.platform IS NULL THEN
+  PERFORM 1 FROM veripro_members WHERE id = NEW.member_id AND deleted_at IS NULL FOR SHARE;
+  IF NOT FOUND OR NEW.account_fingerprint IS NOT NULL OR NEW.account_fingerprint_key_id IS NOT NULL OR NEW.account IS NULL OR NEW.accepted_text IS NULL OR NEW.platform IS NULL THEN
     RAISE EXCEPTION 'a confidentiality acceptance requires an existing member' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -145,7 +170,7 @@ END $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION pro_confidentiality_check_scrub() RETURNS trigger AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM veripro_members WHERE id = OLD.member_id) THEN
+  IF EXISTS (SELECT 1 FROM veripro_members WHERE id = OLD.member_id AND deleted_at IS NULL) THEN
     RAISE EXCEPTION 'a confidentiality acceptance can be scrubbed only when its member is deleted'
       USING ERRCODE = 'check_violation';
   END IF;
@@ -181,6 +206,43 @@ BEGIN
       AFTER DELETE ON veripro_members
       DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW EXECUTE FUNCTION pro_confidentiality_check_member_deletion();
+  END IF;
+END
+$$;
+
+-- A deleted member kept only for job and escrow references cannot regain personal data.
+CREATE OR REPLACE FUNCTION veripro_members_deleted_immutable() RETURNS trigger AS $$
+BEGIN
+  IF OLD.deleted_at IS NOT NULL THEN
+    RAISE EXCEPTION 'a deleted VeriPro member cannot be changed' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION veripro_members_no_truncate() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'VeriPro members cannot be truncated' USING ERRCODE = 'check_violation';
+END $$ LANGUAGE plpgsql;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'veripro_members'::regclass
+                 AND tgname = 'veripro_members_no_truncate') THEN
+    CREATE TRIGGER veripro_members_no_truncate BEFORE TRUNCATE ON veripro_members
+      FOR EACH STATEMENT EXECUTE FUNCTION veripro_members_no_truncate();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'veripro_members'::regclass
+                 AND tgname = 'veripro_members_deleted_immutable') THEN
+    CREATE TRIGGER veripro_members_deleted_immutable BEFORE UPDATE ON veripro_members
+      FOR EACH ROW EXECUTE FUNCTION veripro_members_deleted_immutable();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'veripro_members'::regclass
+                 AND tgname = 'veripro_members_anonymize_confidentiality') THEN
+    CREATE CONSTRAINT TRIGGER veripro_members_anonymize_confidentiality
+      AFTER UPDATE ON veripro_members
+      DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+      EXECUTE FUNCTION pro_confidentiality_check_member_deletion();
   END IF;
 END
 $$;

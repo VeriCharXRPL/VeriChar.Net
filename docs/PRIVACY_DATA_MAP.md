@@ -133,7 +133,7 @@ Automated retention jobs are **not implemented yet**. Proposed windows:
 
 ## 6. Data subject requests (access, export, deletion)
 
-**Self-service account deletion (Mobile Companion M4).** Any donor, charity, vendor or enterprise account can delete itself in the VeriChar app (Settings, then Delete account) or at `https://verichar.net/account` (the web deletion URL for Google Play). `POST /v1/account/delete` needs a full session (passcode + 2-step), `confirm: "DELETE"` and a fresh passcode check (its one-way verifier only), and then in one database transaction revokes every session and push device, deletes the vault, OTP and contact-code rows, erases the linked address and every contact / 2-step / passcode / recovery value, and marks the row deleted (`deleted_at`). Organization records (`applications`, needs, gift and delivery audit trails) are not part of the account and still follow the manual steps below.
+**Self-service account deletion (Mobile Companion M4).** Any donor, charity, vendor or enterprise account can delete itself in the VeriChar app (Settings, then Delete account) or at `https://verichar.net/account` (the web deletion URL for Google Play). `POST /v1/account/delete` needs a full session (passcode + 2-step), `confirm: "DELETE"` and a fresh passcode check (its one-way verifier only), and then in one database transaction revokes every session and push device, deletes the vault, OTP and contact-code rows, erases the linked address and every contact / 2-step / passcode / recovery value, and marks the row deleted (`deleted_at`). Organization records (`applications`, needs, gift and delivery audit trails) are not part of the account and still follow the manual steps below. For VeriPro members, we also keep a one-way fingerprint of their wallet with the date they accepted the confidentiality agreement, so we can confirm the promise.
 
 Other requests (and organization records) are handled manually by Brianne Salato:
 
@@ -159,7 +159,7 @@ Other requests (and organization records) are handled manually by Brianne Salato
    DELETE FROM applications WHERE id = '<uuid>';
    COMMIT;
    ```
-   Then confirm the record no longer appears in the reviewer list. Note that Render backups may hold the row until they expire, and that public ledger data (section 4) cannot be deleted.
+   Then confirm the record no longer appears in the reviewer list. Note that Render backups may hold the row until they expire, and that public ledger data (section 4) cannot be deleted. Deletion removes your record from our live database, except the VeriPro fingerprint described above.
 5. **Respond** within the legal deadline (GDPR: one month; CCPA: 45 days), and record the completion date.
 6. **Correction** follows the same verification and is done by a reviewer update.
 7. **Donors.** VeriChar stores no donor names or contact details, only public XRPL addresses. If a donor asks, remove the address from prepared requests with `UPDATE donor_gift_requests SET donor_account = NULL WHERE donor_account = 'r…' AND status = 'started';`. Linked gifts in `charity_need_escrows` are copies of public ledger data and form each charity's audit trail; whether to keep them is listed for counsel below. The donor can clear their browser's saved address at any time.

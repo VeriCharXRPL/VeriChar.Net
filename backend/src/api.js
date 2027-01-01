@@ -588,6 +588,14 @@ function createApiServer({
   if (charityPortalStore && charityPortalStore.kind === 'memory' && donorStore && typeof donorStore.bindCharityPortal === 'function') {
     donorStore.bindCharityPortal(charityPortalStore);
   }
+  if (accountSecurityStore && typeof accountSecurityStore.bindVeriProStore === 'function'
+      && veriproStore && typeof veriproStore.deleteMemberForWallet === 'function') {
+    accountSecurityStore.bindVeriProStore(veriproStore);
+  }
+  if (charityPortalStore && typeof charityPortalStore.deleteSessionsForApplication === 'function'
+      && veriproStore && typeof veriproStore.bindDeletionCleanup === 'function') {
+    veriproStore.bindDeletionCleanup((applicationId) => charityPortalStore.deleteSessionsForApplication(applicationId));
+  }
   const handleCharityPortal = createCharityPortalRoutes({
     sendJson,
     readBody,

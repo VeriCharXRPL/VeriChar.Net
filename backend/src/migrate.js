@@ -36,6 +36,9 @@ async function runMigrations({
     for (const migrationFile of migrationFiles) {
       const migration = await fs.readFile(path.join(migrationsDirectory, migrationFile), 'utf8');
       await db.query(migration);
+      if (migrationFile === '043_pro_confidentiality_acceptances.sql') {
+        await require('./veriproDeletion').scrubOrphanedAcceptances(db);
+      }
       applied.push(migrationFile);
       log(`Database migration ${migrationFile} applied.`);
     }
@@ -52,4 +55,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { MIGRATIONS_DIRECTORY, runMigrations };
+module.exports = { MIGRATIONS_DIRECTORY, runMigrations, createMigrationPool };

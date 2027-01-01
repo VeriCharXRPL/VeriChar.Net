@@ -13,7 +13,14 @@
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
 const { encryptPrivateData, decryptPrivateData } = require('./applicationData');
-const { confidentialityFingerprint, confidentialityFingerprints, sameFingerprint } = require('./proConfidentiality');
+const {
+  confidentialityFingerprintRecord, confidentialityFingerprintRecords,
+  matchesConfidentialityFingerprint, normalizeConfidentialityAddress,
+} = require('./proConfidentiality');
+
+function comparableAddress(address) {
+  try { return normalizeConfidentialityAddress(address); } catch { return address; }
+}
 
 const iso = (v) => (v == null ? null : new Date(v).toISOString());
 const clone = (v) => (v == null ? v : structuredClone(v));
@@ -84,6 +91,7 @@ function confidentialityFromRow(r) {
     acceptedAt: iso(r.accepted_at),
     platform: r.platform,
     ...(r.account_fingerprint ? { accountFingerprint: r.account_fingerprint } : {}),
+    ...(r.account_fingerprint_key_id ? { accountFingerprintKeyId: r.account_fingerprint_key_id } : {}),
   };
 }
 
@@ -118,6 +126,7 @@ function anchorWalletReadable(row, member) {
 
 function createMemoryVeriProStore() {
   let claimLimitReached = null;
+  let deletionCleanup = null;
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
@@ -138,21 +147,32 @@ function createMemoryVeriProStore() {
       rows.sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt));
       return clone(rows[0] || null);
     },
-    async deleteMember(id) {
-      if (!members.has(id)) return false;
-      for (const job of jobs.values()) {
-        if (job.posterMemberId === id) {
-          throw Object.assign(new Error('member has posted jobs'), { code: '23503' });
-        }
+    bindDeletionCleanup(cleanup) {
+      deletionCleanup = cleanup;
+    },
+    deleteMemberForWallet(address) {
+      const wanted = comparableAddress(address);
+      for (const m of members.values()) {
+        if (comparableAddress(m.xrplAddress) === wanted) return this.removeMember(m.id);
       }
+      return false;
+    },
+    async deleteMember(id) {
+      return this.removeMember(id);
+    },
+    removeMember(id) {
+      const member = members.get(id);
+      if (!member) return false;
       // Compute every fingerprint before changing anything, so a missing key leaves the member intact.
       const keys = [...confidentiality.keys()].filter((key) => confidentiality.get(key).memberId === id);
       const scrubbed = keys.map((key) => {
         const r = confidentiality.get(key);
+        const { fingerprint, keyId } = confidentialityFingerprintRecord(r.account);
         return Object.freeze({
           memberId: null,
           account: null,
-          accountFingerprint: confidentialityFingerprint(r.account),
+          accountFingerprint: fingerprint,
+          accountFingerprintKeyId: keyId,
           version: r.version,
           textSha256: r.textSha256,
           text: null,
@@ -165,13 +185,23 @@ function createMemoryVeriProStore() {
       for (const [needId, job] of jobs) {
         if (job.acceptedProId === id) jobs.set(needId, { ...job, acceptedProId: null });
       }
+      const anchor = member.applicationId ? anchors.get(member.applicationId) : null;
+      if (anchor && anchor.kind === 'veripro_member') {
+        Object.assign(anchor, {
+          status: 'rejected', organizationName: 'Deleted', xrplAccount: null,
+          private_data: Buffer.alloc(0), private_nonce: Buffer.alloc(0), private_auth_tag: Buffer.alloc(0),
+          updatedAt: iso(Date.now()),
+        });
+        if (deletionCleanup) deletionCleanup(anchor.id);
+      }
       members.delete(id);
       return true;
     },
     async findDeletedConfidentialityAcceptances(account) {
-      const fingerprints = confidentialityFingerprints(account);
+      const candidates = confidentialityFingerprintRecords(account);
       return deletedConfidentiality
-        .filter((r) => fingerprints.some((f) => sameFingerprint(f, r.accountFingerprint)))
+        .filter((r) => matchesConfidentialityFingerprint(
+          { fingerprint: r.accountFingerprint, keyId: r.accountFingerprintKeyId }, candidates))
         .map(clone);
     },
     async createMember(record, nowMs = Date.now()) {
@@ -263,7 +293,9 @@ function createMemoryVeriProStore() {
     },
 
     async ensureAnchorApplication(member, nowMs = Date.now()) {
-      const anchorId = member.applicationId || randomUUID();
+      const live = members.get(member.id);
+      if (!live) throw new Error('VeriPro member not found.');
+      const anchorId = live.applicationId || member.applicationId || randomUUID();
       const sealed = sealAnchorPrivateData(member);
       const anchor = {
         id: anchorId,
@@ -485,23 +517,9 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       const client = await db().connect();
       try {
         await client.query('BEGIN');
-        const member = await client.query('SELECT id FROM veripro_members WHERE id = $1 FOR UPDATE', [id]);
-        if (!member.rows[0]) {
-          await client.query('ROLLBACK');
-          return false;
-        }
-        const records = await client.query(
-          'SELECT member_id, account, version, text_sha256 FROM pro_confidentiality_acceptances WHERE member_id = $1 FOR UPDATE', [id]);
-        for (const record of records.rows) {
-          const updated = await client.query(
-            'UPDATE pro_confidentiality_acceptances SET member_id = NULL, account = NULL, accepted_text = NULL, platform = NULL, account_fingerprint = $4 '
-            + 'WHERE member_id = $1 AND version = $2 AND text_sha256 = $3',
-            [id, record.version, record.text_sha256, confidentialityFingerprint(record.account)]);
-          if (updated.rowCount !== 1) throw new Error('confidentiality acceptance could not be scrubbed');
-        }
-        await client.query('DELETE FROM veripro_members WHERE id = $1', [id]);
+        const deleted = await require('./veriproDeletion').deletePgMember(client, id);
         await client.query('COMMIT');
-        return true;
+        return deleted;
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         throw error;
@@ -509,10 +527,18 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         client.release();
       }
     },
+    async previewMemberDeletion(id) {
+      return require('./veriproDeletion').memberDeletionPreview(db(), id);
+    },
     async findDeletedConfidentialityAcceptances(account) {
+      const candidates = confidentialityFingerprintRecords(account);
       const res = await db().query(
-        'SELECT * FROM pro_confidentiality_acceptances WHERE account_fingerprint = ANY($1::text[]) ORDER BY accepted_at',
-        [confidentialityFingerprints(account)]);
+        'SELECT a.* FROM pro_confidentiality_acceptances a '
+        + 'JOIN unnest($1::text[], $2::text[]) AS k(fingerprint, key_id) '
+        + 'ON a.account_fingerprint = k.fingerprint '
+        + 'AND (a.account_fingerprint_key_id = k.key_id OR a.account_fingerprint_key_id IS NULL) '
+        + 'ORDER BY a.accepted_at',
+        [candidates.map((c) => c.fingerprint), candidates.map((c) => c.keyId)]);
       return res.rows.map(confidentialityFromRow);
     },
     async getConfidentialityAcceptance(memberId, version = null, textSha256 = null) {
@@ -523,17 +549,17 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
     },
     async getMember(id) {
       const res = await db().query('SELECT * FROM veripro_members WHERE id = $1', [id]);
-      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+      return res.rows[0] && !res.rows[0].deleted_at ? memberFromRow(res.rows[0]) : null;
     },
     async getMembers(ids) {
       if (!ids.length) return [];
       const res = await db().query('SELECT * FROM veripro_members WHERE id = ANY($1::text[])', [[...new Set(ids)]]);
-      return res.rows.map(memberFromRow);
+      return res.rows.filter((r) => !r.deleted_at).map(memberFromRow);
     },
 
     async getMemberByAddress(xrplAddress) {
       const res = await db().query('SELECT * FROM veripro_members WHERE xrpl_address = $1', [xrplAddress]);
-      return res.rows[0] ? memberFromRow(res.rows[0]) : null;
+      return res.rows[0] && !res.rows[0].deleted_at ? memberFromRow(res.rows[0]) : null;
     },
 
     async listMembers({ status, tradeCategory, memberRole } = {}) {
@@ -553,7 +579,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       }
       const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
       const res = await db().query('SELECT * FROM veripro_members' + where + ' ORDER BY created_at DESC', params);
-      return res.rows.map(memberFromRow);
+      return res.rows.filter((r) => !r.deleted_at).map(memberFromRow);
     },
 
     async setPayoutRange(id, { payoutMinUsd, payoutMaxUsd }, nowMs = Date.now()) {
@@ -638,8 +664,10 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
           await db().query(
             `UPDATE applications
                 SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5
-              WHERE id = $1`,
-            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts],
+              WHERE id = $1
+                AND EXISTS (SELECT 1 FROM veripro_members m
+                             WHERE m.id = $6 AND m.application_id = applications.id AND m.deleted_at IS NULL)`,
+            [member.applicationId, resealed.data, resealed.nonce, resealed.authTag, ts, member.id],
           );
         }
         return member.applicationId;
@@ -668,7 +696,7 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       const linked = await db().query(
         `UPDATE veripro_members
             SET application_id = $2, updated_at = $3
-          WHERE id = $1 AND application_id IS NULL
+          WHERE id = $1 AND application_id IS NULL AND deleted_at IS NULL
           RETURNING application_id`,
         [member.id, anchorId, ts],
       );
@@ -680,7 +708,8 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
         await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
         return kept;
       }
-      return anchorId;
+      await db().query("DELETE FROM applications WHERE id = $1 AND kind = 'veripro_member'", [anchorId]);
+      throw new Error('VeriPro member not found.');
     },
 
     async createJob(record, nowMs = Date.now()) {

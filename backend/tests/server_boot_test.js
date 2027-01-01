@@ -62,9 +62,12 @@ describe('server boot and auto-migration', () => {
     const applied = await runMigrations({ pool, log: quiet });
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
-    assert.equal(queries.length, applied.length);
+    const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
+    assert.equal(queries.length, applied.length + 1);
+    assert.match(queries[cleanup], /^SELECT 1 FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NULL/);
+    const migrations = queries.filter((_, i) => i !== cleanup);
     assert.equal(ended, false);
-    for (const sql of queries) assert.match(sql, /IF (NOT )?EXISTS/);
+    for (const sql of migrations) assert.match(sql, /IF (NOT )?EXISTS/);
   });
 
   it('runMigrations refuses to run without a connection string or pool', async () => {

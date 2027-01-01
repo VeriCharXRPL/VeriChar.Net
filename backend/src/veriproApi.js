@@ -1452,10 +1452,41 @@ function createVeriProRoutes({
     if (feedMember && PRO_ACCEPT_ROLES.includes(feedMember.memberRole) && !canViewDetails(feedMember)) {
       const memberStatus = feedMember.publicRecord && feedMember.publicRecord.matchResult === 'revoked'
         ? 'revoked' : feedMember.status;
-      return sendJson(response, 200, {
-        network, jobs: [], nextCursor: null,
-        memberStatus, message: 'Status: ' + memberStatus,
-      });
+      const status = { memberStatus, message: 'Status: ' + memberStatus };
+      if (memberStatus !== 'pending' && memberStatus !== 'rejected') {
+        return sendJson(response, 200, { network, jobs: [], nextCursor: null, ...status });
+      }
+      // Pending and rejected members retain a masked view of their own accepted jobs.
+      const stamp = (v) => {
+        const t = new Date(v).getTime();
+        return Number.isFinite(t) ? t : 0;
+      };
+      const mine = (await veriproStore.listJobs({ acceptedProId: feedMember.id }))
+        .filter((job) => sameMember(job.acceptedProId, feedMember.id));
+      const candidates = mine.map((job) => ({ group: 0, created: stamp(job.createdAt), id: job.needId, job }));
+      const seen = new Set(mine.map((job) => job.needId));
+      if (portalStore && typeof portalStore.listClaimedNeedsByMember === 'function') {
+        const claimed = await portalStore.listClaimedNeedsByMember({ memberId: feedMember.id, address: feedMember.xrplAddress });
+        for (const row of claimed) {
+          if (!seen.has(row.id) && charityClaimedBy(row, feedMember)) {
+            seen.add(row.id);
+            candidates.push({ group: 1, created: stamp(row.createdAt), id: row.id, row });
+          }
+        }
+      }
+      candidates.sort(compareJobs);
+      const remaining = cursor ? candidates.filter((c) => compareJobs(c, cursor) > 0) : candidates;
+      const page = remaining.slice(0, limit);
+      const nextCursor = remaining.length > limit ? Buffer.from(JSON.stringify([page[page.length - 1].group, page[page.length - 1].created, page[page.length - 1].id])).toString('base64url') : null;
+      const jobs = [];
+      for (const c of page) {
+        const need = c.job ? await portalStore.getNeed(c.job.needId) : c.row;
+        const view = c.job
+          ? await jobView(c.job, need, null, null, nowMs)
+          : await charityNeedJobView(c.row, c.row.charity, null, nowMs, null);
+        jobs.push(previewJob(view, need));
+      }
+      return sendJson(response, 200, { network, jobs, nextCursor, ...status });
     }
 
     // A member keeps access to their own accepted jobs regardless of discovery filters.

@@ -22,7 +22,9 @@ BEGIN
         AND n.status = 'open'
         AND n.withdrawn_at IS NULL
         AND n.vendor_address IS NOT NULL
-        AND n.listing_expires_at > NOW()
+        AND (n.listing_expires_at > NOW() OR EXISTS (
+          SELECT 1 FROM charity_need_escrows AS funded
+           WHERE funded.need_id = n.id AND funded.status = 'funded'))
         AND a.public_bio -> 'areaOnly' = 'true'::jsonb
         AND a.public_bio -> 'coarseArea' ->> 'kind' = 'state'
         AND jsonb_typeof(a.public_bio -> 'coarseArea' -> 'name') = 'string'
@@ -54,7 +56,9 @@ BEGIN
         AND n.status = 'open'
         AND n.withdrawn_at IS NULL
         AND n.vendor_address IS NOT NULL
-        AND n.listing_expires_at > NOW()
+        AND (n.listing_expires_at > NOW() OR EXISTS (
+          SELECT 1 FROM charity_need_escrows AS funded
+           WHERE funded.need_id = n.id AND funded.status = 'funded'))
         AND a.public_bio -> 'areaOnly' = 'true'::jsonb
         AND a.public_bio -> 'coarseArea' ->> 'kind' = 'state'
         AND jsonb_typeof(a.public_bio -> 'coarseArea' -> 'name') = 'string'
