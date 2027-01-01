@@ -27,12 +27,13 @@ const xrpl = require('xrpl');
 const gifts = require('./donorGifts');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { verifySignedTxPayload } = require('./xamanSignIn');
+const { startLedgerIndex, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { checkReleaseKitShape, CONDITION_RE } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const { shippingSnapshotOf } = require('./shippingTiers');
 const { createSlidingWindow } = require('./securityHeaders');
 const enterprisePortal = require('./enterprisePortal');
-const { toXrplTime } = require('./xrplEpoch');
+const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const START_RE = new RegExp('^/v1/enterprise/needs/(' + UUID + ')/grants$', 'i');
@@ -56,6 +57,17 @@ function createEnterpriseGrantRoutes({
   network = NETWORK,
   requirePostQuantum = REQUIRE_POST_QUANTUM,
 }) {
+  function signedPendingHold(rec) {
+    return Boolean(rec && rec.method === 'xaman' && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence)) && Number.isInteger(rec.cancelAfter));
+  }
+
+  function heldUntilOf(rec) {
+    if (signedPendingHold(rec)) {
+      return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
+    }
+    return rec.expiresAt;
+  }
+
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   const { loadNeed, linkFromLedger, ledgerAllowed, readObjectBody, methodNotAllowed, charityWallet } = shared;
 
@@ -190,7 +202,10 @@ function createEnterpriseGrantRoutes({
       return sendJson(response, 409, { error: err.code || 'cancel_after_exceeds_credential_expiration' });
     }
 
+    const startIndex = await startLedgerIndex(ledger);
+    if (startIndex === null) return sendJson(response, 502, { error: 'testnet_unavailable' });
     const started = await donorStore.startRequest({
+      startLedgerIndex: startIndex,
       id: randomUUID(),
       needId,
       condition,
@@ -222,7 +237,7 @@ function createEnterpriseGrantRoutes({
     const out = {
       network,
       grant: {
-        id: started.id, needId, destinationTag: need.destinationTag, heldUntil: started.expiresAt, condition: started.condition,
+        id: started.id, needId, destinationTag: need.destinationTag, heldUntil: heldUntilOf(started), condition: started.condition,
         account, amountUsd, cancelAfterDays, policyHash: policyResult.policy_hash,
       },
       releaseKit: { url: '/v1/custody/release-kits/' + started.condition },
@@ -276,14 +291,21 @@ function createEnterpriseGrantRoutes({
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
     if (Object.keys(body).length) return sendJson(response, 400, { error: 'unknown_field' });
-    const reqRecord = await donorStore.getRequest(grantId);
+    let reqRecord = await donorStore.getRequest(grantId);
     // Only the grant this company started from its own linked wallet.
     if (!reqRecord || reqRecord.donorAccount !== account) return sendJson(response, 404, { error: 'grant_not_found' });
     if (reqRecord.status === 'linked') {
       return sendJson(response, 200, { network, state: 'linked', grant: { id: reqRecord.id, escrowId: reqRecord.escrowId, createTxHash: reqRecord.createTxHash, createTxUrl: gifts.explorerTx(reqRecord.createTxHash) } });
     }
-    const found = await txHashFor(reqRecord, account);
+    let found = await txHashFor(reqRecord, account);
+    if (found.error && reqRecord.noLlsPending && reqRecord.signedTxHash && (found.error === 'xaman_unavailable' || found.error === 'xaman_payload_mismatch')) {
+      found = { hash: reqRecord.signedTxHash };
+    }
     if (found.error) return sendJson(response, found.status, { error: found.error });
+    if (reqRecord.method === 'xaman' && Number.isInteger(found.lastLedgerSequence) && typeof donorStore.recordSignedLls === 'function') {
+      const saved = await donorStore.recordSignedLls(reqRecord.id, { hash: found.hash || null, lastLedgerSequence: found.lastLedgerSequence });
+      if (saved) reqRecord = saved;
+    }
     if (found.state === 'wrong_network') {
       await releaseIfSupported(reqRecord.id);
       return sendJson(response, 409, { error: 'wrong_network', expected: network, actual: found.dispatchedNetwork });
@@ -297,10 +319,52 @@ function createEnterpriseGrantRoutes({
       return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: found.txResult, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
     }
     if (found.state === 'declined' || found.state === 'expired') {
-      await releaseIfSupported(reqRecord.id);
-      return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
+      if (reqRecord.noLlsPending) {
+        found = { state: 'waiting_for_ledger', payloadResolved: true };
+      } else {
+        await releaseIfSupported(reqRecord.id);
+        return sendJson(response, 202, { network, state: found.state, heldUntil: heldUntilOf(reqRecord) });
+      }
     }
-    if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && tracksLedgerWait(reqRecord, found)
+      && typeof ledger.validatedLedgerIndex === 'function') {
+      let dropped;
+      try {
+        dropped = await ledgerWaitEnded({ ledger, donorStore }, reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (dropped) {
+        await releaseIfSupported(reqRecord.id);
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped });
+      }
+    }
+    if (found.state) {
+      let facts = null;
+      try {
+        facts = await prepareNoLls({ donorStore }, reqRecord, found);
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (facts && found.state === 'waiting_for_ledger' && found.payloadResolved === true) {
+        if (!ledgerAllowed(response)) return undefined;
+        let judged;
+        try {
+          judged = await judgeNoLastLedger(ledger, facts);
+        } catch (error) {
+          if (!(error instanceof LedgerUnavailable)) throw error;
+          return sendJson(response, 502, { error: 'testnet_unavailable' });
+        }
+        if (judged.kind === 'failed') {
+          await releaseIfSupported(reqRecord.id);
+          return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: judged.result, createTxUrl: gifts.explorerTx(facts.hash) });
+        }
+        if (judged.kind === 'landed') found = { hash: facts.hash };
+      }
+      if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+    }
     if (!ledgerAllowed(response)) return undefined;
     let created;
     try {
@@ -320,7 +384,29 @@ function createEnterpriseGrantRoutes({
     } catch {
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
-    if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+    // Not validated yet. Once the validated ledger is past the signed transaction's
+    // LastLedgerSequence it can never be included, so end the grant and free the need.
+    if (!created) {
+      let dropped = null;
+      try {
+        const facts = await prepareNoLls({ donorStore }, reqRecord, found);
+        if (facts) {
+          const judged = await judgeNoLastLedger(ledger, facts);
+          if (judged.kind === 'landed') created = judged.inspected;
+          else if (judged.kind === 'failed') dropped = judged.result;
+        } else {
+          dropped = await ledgerWaitEnded({ ledger, donorStore }, reqRecord, found);
+        }
+      } catch (error) {
+        if (!(error instanceof LedgerUnavailable)) throw error;
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (!created && dropped) {
+        await releaseIfSupported(reqRecord.id);
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+      }
+      if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), payloadResolved: true });
+    }
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });

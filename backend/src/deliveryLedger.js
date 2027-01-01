@@ -275,11 +275,124 @@ async function readFeeDrops(client) {
   return { base_fee: base, open_ledger_fee: /^\d+$/.test(open) && open !== '0' ? open : base };
 }
 
+
+/**
+ * Account Sequence from a validated ledger.
+ * account_info with ledger_index validated. The response is final only when validated is true.
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/account-methods/account_info
+ */
+async function validatedAccountSequence(client, account) {
+  const response = await client.request({ command: 'account_info', account, ledger_index: 'validated' });
+  if (response.result?.validated !== true) throw new Error('account sequence is not from a validated ledger');
+  const sequence = Number(response.result?.account_data?.Sequence);
+  if (!Number.isInteger(sequence) || sequence < 1) throw new Error('no account sequence');
+  return sequence;
+}
+
+/**
+ * Whether a Ticket is still in the validated ledger.
+ * Tickets are listed by account_objects type ticket. A missing Ticket has been used.
+ * https://xrpl.org/docs/concepts/accounts/tickets
+ * Returns null if the listing is incomplete, so a partial page is not treated as absence.
+ */
+async function ticketExists(client, account, ticketSequence) {
+  let marker;
+  for (let page = 0; page < 20; page += 1) {
+    const response = await client.request({
+      command: 'account_objects', account, type: 'ticket', ledger_index: 'validated', limit: 200,
+      ...(marker ? { marker } : {}),
+    });
+    if (response.result?.validated !== true) throw new Error('tickets are not from a validated ledger');
+    const objects = response.result?.account_objects || [];
+    if (objects.some((node) => node.LedgerEntryType === 'Ticket' && Number(node.TicketSequence) === ticketSequence)) return true;
+    marker = response.result?.marker;
+    if (!marker) return false;
+  }
+  return null;
+}
+
+
+/**
+ * True when server_info complete_ledgers covers every ledger from fromIndex through
+ * the latest validated ledger. A gap means a txnNotFound cannot prove absence.
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/server-info-methods/server_info
+ * https://xrpl.org/docs/references/http-websocket-apis/public-api-methods/transaction-methods/tx
+ */
+function parseCompleteLedgers(text) {
+  if (typeof text !== 'string' || text === 'empty' || text.trim() === '') return [];
+  const ranges = [];
+  for (const part of text.split(',')) {
+    const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) return null;
+    const a = Number(m[1]);
+    const b = m[2] ? Number(m[2]) : a;
+    ranges.push([Math.min(a, b), Math.max(a, b)]);
+  }
+  return ranges;
+}
+
+async function historyCovers(client, fromIndex, throughIndex = null) {
+  if (!Number.isInteger(fromIndex) || fromIndex < 1) return false;
+  if (throughIndex !== null && (!Number.isInteger(throughIndex) || throughIndex < fromIndex)) return false;
+  const info = await client.request({ command: 'server_info' });
+  const ranges = parseCompleteLedgers(info.result?.info?.complete_ledgers);
+  if (!ranges) return false;
+  const validated = await validatedLedgerIndex(client);
+  if (throughIndex !== null && throughIndex > validated) return false;
+  const end = throughIndex === null ? validated : throughIndex;
+  let cursor = fromIndex;
+  const sorted = ranges.slice().sort((a, b) => a[0] - b[0]);
+  for (const [a, b] of sorted) {
+    if (b < cursor) continue;
+    if (a > cursor) return false;
+    cursor = b + 1;
+    if (cursor > end) return true;
+  }
+  return cursor > end;
+}
+
 function createDeliveryLedger({ openClient }) {
+  let lastKnown = null;
+  function remember(value) {
+    if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return;
+    const index = Number(value);
+    if (Number.isSafeInteger(index) && index >= 1 && (lastKnown === null || index > lastKnown)) lastKnown = index;
+  }
+  function observe(req, response) {
+    const r = response && response.result;
+    if (!r || r.error || r.status === 'error') return;
+    if (req && req.command === 'server_info') {
+      remember(r.info && r.info.validated_ledger && r.info.validated_ledger.seq);
+      return;
+    }
+    const requestedValidated = req && req.ledger_index === 'validated';
+    if (r.validated === true || (requestedValidated && r.validated !== false)) {
+      remember(r.ledger_index ?? (r.ledger && r.ledger.ledger_index));
+    }
+    if (req && req.command === 'account_tx' && Array.isArray(r.transactions)) {
+      for (const entry of r.transactions) {
+        const tx = entry && (entry.tx_json ? entry : (entry.tx || entry));
+        if (entry && entry.validated === true) remember(entry.ledger_index ?? (tx && tx.ledger_index));
+      }
+    }
+  }
   async function withClient(fn) {
     const client = await openClient();
     try {
-      return await fn(client);
+      const observed = new Proxy(client, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target);
+          if (prop === 'request' && typeof value === 'function') {
+            return async (req, ...rest) => {
+              const response = await value.call(target, req, ...rest);
+              try { observe(req, response); } catch { /* a cache miss does not change the read */ }
+              return response;
+            };
+          }
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      return await fn(observed);
     } finally {
       if (client.isConnected()) {
         try { await client.disconnect(); } catch { /* closing errors do not change the answer */ }
@@ -291,7 +404,15 @@ function createDeliveryLedger({ openClient }) {
     listEscrowsTo: (destination, opts) => withClient((c) => listEscrowsTo(c, destination, opts)),
     findEscrowOutcome: (q) => withClient((c) => findEscrowOutcome(c, q)),
     validatedCloseTime: () => withClient((c) => validatedCloseTime(c)),
-    validatedLedgerIndex: () => withClient((c) => validatedLedgerIndex(c)),
+    validatedLedgerIndex: () => withClient(async (c) => {
+      const index = await validatedLedgerIndex(c);
+      remember(index);
+      return index;
+    }),
+    lastKnownValidatedLedgerIndex: () => lastKnown,
+    validatedAccountSequence: (account) => withClient((c) => validatedAccountSequence(c, account)),
+    historyCovers: (fromIndex, throughIndex = null) => withClient((c) => historyCovers(c, fromIndex, throughIndex)),
+    ticketExists: (account, ticketSequence) => withClient((c) => ticketExists(c, account, ticketSequence)),
     listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
     accountSettings: (address) => withClient((c) => accountSettings(c, address)),
     readEscrowCreateTx: (txHash) => withClient((c) => readEscrowCreateTx(c, txHash)),
