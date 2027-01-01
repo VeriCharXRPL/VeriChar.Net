@@ -4,8 +4,14 @@
 
 -- HMAC-SHA256 link between a charity application's encrypted EIN and XRPL account
 -- (charityPortal.js). Reveals neither value without the deployment key.
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_link_hash TEXT
-  CHECK (wallet_link_hash IS NULL OR wallet_link_hash ~ '^[0-9a-f]{64}$');
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'wallet_link_hash' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS wallet_link_hash TEXT
+      CHECK (wallet_link_hash IS NULL OR wallet_link_hash ~ '^[0-9a-f]{64}$');
+  END IF;
+END
+$guard$;
 CREATE INDEX IF NOT EXISTS applications_wallet_link_hash_idx
   ON applications (wallet_link_hash) WHERE wallet_link_hash IS NOT NULL;
 

@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "pretest": "node src/oracleRuleBook.js check && node src/oracleMemo.js",
-    "test": "node --test tests/*.js",
+    "test": "node scripts/runTests.js",
     "db:migrate": "node src/migrate.js",
     "irs:sync": "node src/syncIrsRegistry.js",
     "registry:sync": "node src/runRegistrySync.js",

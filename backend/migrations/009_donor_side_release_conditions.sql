@@ -61,10 +61,22 @@ CREATE TABLE IF NOT EXISTS need_release_keys (
     OR (attestation = 'charity_wallet_session' AND role = 'charity' AND signer_public_key IS NULL AND signature IS NULL))
 );
 -- Databases that ran an earlier draft of this migration (Testnet branch only) get the same shape.
-ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS attestation TEXT NOT NULL DEFAULT 'wallet_signature'
-  CHECK (attestation IN ('wallet_signature', 'charity_wallet_session'));
-ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS key_protection TEXT NOT NULL DEFAULT 'software'
-  CHECK (key_protection IN ('software', 'device_webauthn'));
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'need_release_keys'::regclass AND attname = 'attestation' AND NOT attisdropped) THEN
+    ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS attestation TEXT NOT NULL DEFAULT 'wallet_signature'
+      CHECK (attestation IN ('wallet_signature', 'charity_wallet_session'));
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'need_release_keys'::regclass AND attname = 'key_protection' AND NOT attisdropped) THEN
+    ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS key_protection TEXT NOT NULL DEFAULT 'software'
+      CHECK (key_protection IN ('software', 'device_webauthn'));
+  END IF;
+END
+$guard$;
 ALTER TABLE need_release_keys ALTER COLUMN signer_public_key DROP NOT NULL;
 ALTER TABLE need_release_keys ALTER COLUMN signature DROP NOT NULL;
 DO $$ BEGIN
@@ -89,17 +101,59 @@ CREATE TRIGGER need_release_keys_write_once BEFORE UPDATE OR DELETE ON need_rele
 --    Requests made before this migration (stage 5, Testnet only) are labeled legacy_stage5:
 --    they carry no kit; their refund (CancelAfter) is unchanged. Every new request is
 --    donor_device and must carry a kit.
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS condition_source TEXT;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'condition_source' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS condition_source TEXT;
+  END IF;
+END
+$guard$;
 UPDATE donor_gift_requests SET condition_source = 'legacy_stage5' WHERE condition_source IS NULL;
-ALTER TABLE donor_gift_requests ALTER COLUMN condition_source SET NOT NULL;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS sealed_envelope JSONB;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS oracle_shares JSONB;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'condition_source' AND NOT attisdropped AND attnotnull) THEN
+    ALTER TABLE donor_gift_requests ALTER COLUMN condition_source SET NOT NULL;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'sealed_envelope' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS sealed_envelope JSONB;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'oracle_shares' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS oracle_shares JSONB;
+  END IF;
+END
+$guard$;
 -- The charity's half, re-locked to the vendor key on the charity's device after it confirmed
 -- delivery (R35), and its statement (signed by the charity wallet, or posted under the
 -- charity's wallet sign-in from the portal). Ciphertext only: it opens only with the vendor key.
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half JSONB;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_statement JSONB;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'charity_half' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half JSONB;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'charity_half_statement' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_statement JSONB;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'charity_half_at' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS charity_half_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'donor_gift_requests'::regclass
