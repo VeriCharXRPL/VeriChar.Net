@@ -3,9 +3,9 @@
  * give by signing an EscrowCreate from that signing account, and see gifts with their status.
  * No camera and no location. VeriChar never holds funds or keys. 0% platform fee.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
-import type { ApiClient, DonorGiftRow, DonorNeed } from '../../api/client.ts';
+import type { ApiClient, DonorCheckoutQuote, DonorGiftRow, DonorNeed } from '../../api/client.ts';
 import { ApiError } from '../../api/client.ts';
 import Kit from '../../crypto/shared/releaseKit.js';
 import { areaLabel } from '../../veripro/model.ts';
@@ -49,6 +49,9 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
   const [revealed, setRevealed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<DonorNeed | null>(null);
+  const [quote, setQuote] = useState<DonorCheckoutQuote | null>(null);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteErr, setQuoteErr] = useState<string | null>(null);
   const [exportText, setExportText] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
 
@@ -160,6 +163,41 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
     finally { setBusy(false); }
   }
 
+  const quoteSeqRef = useRef(0);
+
+  async function fetchQuote(need: DonorNeed): Promise<DonorCheckoutQuote | null> {
+    const seq = ++quoteSeqRef.current;
+    setQuoteBusy(true); setQuoteErr(null);
+    try {
+      const r = await api.quoteDonorNeed(need.id);
+      if (quoteSeqRef.current !== seq) return null;
+      setQuote(r.quote);
+      return r.quote;
+    } catch (e) {
+      if (quoteSeqRef.current !== seq) return null;
+      setQuote(null);
+      setQuoteErr(message(e));
+      return null;
+    } finally {
+      if (quoteSeqRef.current === seq) setQuoteBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!chosen || !quote || quote.needId !== chosen.id) return undefined;
+    const ms = Math.max(5_000, Date.parse(quote.expiresAt) - Date.now() - 10_000);
+    if (!Number.isFinite(ms)) return undefined;
+    const t = setTimeout(() => { void fetchQuote(chosen); }, ms);
+    return () => { clearTimeout(t); };
+  }, [chosen?.id, quote?.quoteId]);
+
+  function openCheckout(need: DonorNeed) {
+    setChosen(need);
+    setQuote(null);
+    setQuoteErr(null);
+    void fetchQuote(need);
+  }
+
   async function give(need: DonorNeed) {
     if (!linked) { setNote('Connect your signing account once before you give.'); setNoteKind('warn'); return; }
     if (!hasPasskey) { setNote('Add a passkey once in Account & Security before you give.'); setNoteKind('warn'); return; }
@@ -169,15 +207,35 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
     if (!keys.vendor || !keys.charity || need.givingPausedReason) { setNote(message(new ApiError(409, need.givingPausedReason || 'release_keys_not_registered'))); setNoteKind('warn'); return; }
     setBusy(true); setNote('Making your gift’s release lock on this phone…'); setNoteKind('warn');
     try {
-      const kit = await ReleaseKit.createVerifiedReleaseKit({
-        need: { id: need.id, vendorAddress: need.vendor.address, destinationTag: need.destinationTag, totalDrops: need.totalDrops },
-        keys: { vendor: keys.vendor, charity: keys.charity },
-        network: 'testnet',
-        requirePostQuantum: pq,
-      });
-      const started = await api.startDonorGift(need.id, { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, account: linked });
+      let activeQuote: DonorCheckoutQuote | null = (typeof quote !== 'undefined' && quote && quote.needId === need.id && Date.parse(quote.expiresAt) > Date.now() + 10_000) ? quote : null;
+      if (!activeQuote && typeof api.quoteDonorNeed === 'function') {
+        activeQuote = await fetchQuote(need);
+        if (!activeQuote) { setNote((typeof quoteErr === 'string' && quoteErr) || 'Something went wrong. Try again.'); setNoteKind('err'); return; }
+      }
+      const targetDrops = activeQuote ? activeQuote.amountDrops : need.totalDrops;
+      if (!targetDrops) { setNote('Something went wrong. Try again.'); setNoteKind('err'); return; }
+      const attemptStart = async (q: DonorCheckoutQuote | null, drops: string) => {
+        const kit = await ReleaseKit.createVerifiedReleaseKit({
+          need: { id: need.id, vendorAddress: need.vendor!.address, destinationTag: need.destinationTag, totalDrops: drops },
+          keys: { vendor: keys.vendor!, charity: keys.charity! },
+          network: 'testnet',
+          requirePostQuantum: pq,
+        });
+        const started = await api.startDonorGift(need.id, { condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares, account: linked, ...(q ? { quote: q } : {}) });
+        return { kit, started, drops };
+      };
+      let res;
+      try {
+        res = await attemptStart(activeQuote, String(targetDrops));
+      } catch (e) {
+        if (codeOf(e) !== 'quote_expired' || typeof api.quoteDonorNeed !== 'function') throw e;
+        const fresh = await fetchQuote(need);
+        if (!fresh) throw e;
+        res = await attemptStart(fresh, fresh.amountDrops);
+      }
+      const { kit, started, drops } = res;
       const tx = started.unsignedTx || {};
-      if (tx.TransactionType !== 'EscrowCreate' || tx.Condition !== kit.condition || tx.Destination !== need.vendor.address || tx.DestinationTag !== need.destinationTag || tx.Amount !== String(need.totalDrops) || tx.Account !== linked) {
+      if (tx.TransactionType !== 'EscrowCreate' || tx.Condition !== kit.condition || tx.Destination !== need.vendor.address || tx.DestinationTag !== need.destinationTag || tx.Amount !== String(drops) || tx.Account !== linked) {
         setNote('The gift details did not match this need. Nothing was signed.'); setNoteKind('err'); return;
       }
       const done = await signer.sign({
@@ -221,12 +279,20 @@ export function DonorHome({ api, view, onMenu }: { api: ApiClient; view: 'needs'
               <AmountReveal sources={[n as unknown as Record<string, unknown>]} open={revealed === n.id} style={st.reveal} />
               {chosen && chosen.id === n.id ? (
                 <View style={st.block}>
+                  {quoteBusy ? <Body muted>Loading…</Body> : null}
+                  {quote && quote.needId === n.id ? <AmountReveal sources={[{ amountUsd: n.amountUsd, totalXrp: quote.amountXrp, currency: n.currency }]} open style={st.reveal} /> : null}
+                  {quoteErr ? (
+                    <>
+                      <Note kind="err">{quoteErr}</Note>
+                      <Button label="Try again" kind="ghost" onPress={() => { void fetchQuote(n); }} disabled={busy || quoteBusy} />
+                    </>
+                  ) : null}
                   <Body>Paid only to {n.vendor ? n.vendor.name : 'the accepted pro'}. VeriChar never holds your gift. 0% platform fee.</Body>
-                  <Button label="Sign gift in Xaman" onPress={() => { void give(n); }} disabled={busy || !linked} />
-                  <Button label="Back" kind="ghost" onPress={() => setChosen(null)} />
+                  <Button label="Sign gift in Xaman" onPress={() => { void give(n); }} disabled={busy || quoteBusy || !linked || !quote || quote.needId !== n.id} />
+                  <Button label="Back" kind="ghost" onPress={() => { setChosen(null); setQuote(null); setQuoteErr(null); }} />
                 </View>
               ) : (
-                <Button label="Give this" kind="ghost" onPress={() => setChosen(n)} disabled={busy || Boolean(n.givingPausedReason)} />
+                <Button label="Give this" kind="ghost" onPress={() => openCheckout(n)} disabled={busy || Boolean(n.givingPausedReason)} />
               )}
             </View>
           ))}

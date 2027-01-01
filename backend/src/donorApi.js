@@ -56,6 +56,7 @@ const { presentNeed } = require('./charityPortal');
 const { maskCharity, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { needArea } = require('./charityArea');
 const { createSlidingWindow } = require('./securityHeaders');
+const { createCheckoutQuoteService, CheckoutQuoteError } = require('./checkoutQuote');
 const gifts = require('./donorGifts');
 const { canonicalize, checkReleaseKitShape, checkCharityHalfShape, publicJwk, mlKemPublicKeyOf, ROLES, CONDITION_RE, buildReleaseKitBackup, backupFilenameForCondition } = require('./releaseKit');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
@@ -76,6 +77,7 @@ const DONOR_GIFT_LEGACY_UNTIL_MS = Date.parse('2027-01-31T00:00:00Z');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const ROUTES = {
+  quote: new RegExp(`^/v1/donor/needs/(${UUID})/quote$`, 'i'),
   start: new RegExp(`^/v1/donor/needs/(${UUID})/gifts$`, 'i'),
   finish: new RegExp(`^/v1/donor/gifts/(${UUID})/finish$`, 'i'),
   refundXaman: new RegExp(`^/v1/donor/escrows/(${UUID})/refund-xaman$`, 'i'),
@@ -87,7 +89,7 @@ const ROUTES = {
   releaseKeys: new RegExp(`^/v1/custody/needs/(${UUID})/release-keys$`, 'i'),
   keyRequestFinish: new RegExp(`^/v1/custody/release-key-requests/(${UUID})/finish$`, 'i'),
 };
-const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares', 'client'];
+const START_FIELDS = ['method', 'account', 'condition', 'sealedEnvelope', 'oracleShares', 'client', 'quote'];
 const ROLLOVER_FIELDS = ['method', 'account', 'condition', 'newCancelAfter', 'sealedEnvelope', 'oracleShares', 'client'];
 const KEY_FIELDS = ['role', 'publicKeyJwk', 'mlKemPublicKey', 'keyProtection', 'publicKey', 'signature'];
 const HALF_FIELDS = ['half', 'publicKey', 'signature'];
@@ -140,7 +142,9 @@ function createDonorRoutes({
   giftSecretKey = null,
   // M1: on Mainnet every gift must use hybrid ML-KEM-768 + P-256 release keys.
   requirePostQuantum = REQUIRE_POST_QUANTUM,
+  checkoutQuote = null,
 }) {
+  const quotes = checkoutQuote || createCheckoutQuoteService({ now });
   const starts = createSlidingWindow({ windowMs: 60_000, now, maxKeys: 1 });
   /** ML-KEM-768 public key from a request body: { ok, value } (value undefined = classical key). */
   function parseMlKem(body) {
@@ -314,6 +318,24 @@ function createDonorRoutes({
     return null;
   }
 
+  async function handleQuote(request, response, needId) {
+    const nowMs = now();
+    const loaded = await loadNeed(needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    if (!loaded.need.vendorAddress) return sendJson(response, 409, { error: 'need_not_claimed' });
+    const publicRow = (await portalStore.listPublicNeeds({ nowMs, charityId: loaded.need.applicationId })).find((n) => n.id === needId);
+    if (!publicRow) return sendJson(response, 409, { error: 'need_not_open' });
+    try {
+      const quote = await quotes.quoteNeed(loaded.need, nowMs);
+      return sendJson(response, 200, { network: NETWORK, quote });
+    } catch (error) {
+      if (error instanceof CheckoutQuoteError) {
+        return sendJson(response, error.status, { error: error.code });
+      }
+      return sendJson(response, 503, { error: 'rate_unavailable' });
+    }
+  }
+
   async function handleStart(request, response, needId) {
     const body = await readObjectBody(request, response);
     if (!body) return undefined;
@@ -339,13 +361,28 @@ function createDonorRoutes({
     try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
     const walletProblem = charityWalletReason(keys, charityAddress);
     if (walletProblem) return sendJson(response, 409, { error: walletProblem });
+    // Resolve checkout amount: USD-priced needs require a fresh server-signed quote;
+    // legacy XRP-stored needs remain compatible when no quote is supplied.
+    let resolvedAmountDrops = null;
+    let quoteAudit = null;
+    if (body.quote !== undefined && body.quote !== null) {
+      const vq = quotes.verifyQuote(body.quote, { needId, amountUsdCents: loaded.need.amountUsdCents, nowMs });
+      if (!vq.ok) return sendJson(response, vq.status, { error: vq.code });
+      resolvedAmountDrops = vq.amountDrops;
+      quoteAudit = vq.audit;
+    } else if (loaded.need.totalDrops != null) {
+      resolvedAmountDrops = String(loaded.need.totalDrops);
+    } else {
+      return sendJson(response, 400, { error: 'quote_required' });
+    }
+
     // R10: the kit's public shape must name this gift and the need's registered vendor key
     // and charity key. Its secrets cannot be checked here (only those parties can open them),
     // and do not need to be: an escrow whose kit is bad can never be finished, only refunded.
     let kitError;
     try {
       kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
-        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: String(loaded.need.totalDrops),
+        condition, needId, destination: loaded.need.vendorAddress, destinationTag: loaded.need.destinationTag, amountDrops: resolvedAmountDrops,
       }, keys, { requirePostQuantum });
     } catch {
       kitError = 'release_kit_wrong_gift';
@@ -420,7 +457,7 @@ function createDonorRoutes({
       oracleShares: body.oracleShares,
       destination: need.vendorAddress,
       destinationTag: need.destinationTag,
-      amountDrops: String(need.totalDrops),
+      amountDrops: resolvedAmountDrops,
       cancelAfter,
       method,
       donorAccount: account,
@@ -428,22 +465,28 @@ function createDonorRoutes({
       expiresAt: nowMs + holdSeconds * 1000,
       shippingTier: shipping.shippingTier,
       shippingCutoffSeconds: shipping.shippingCutoffSeconds,
+      ...(quoteAudit || {}),
     }, nowMs);
     if (started.conflict) return sendJson(response, 409, { error: started.conflict });
-    const tx = gifts.buildDonorEscrowCreate({ need, condition: started.condition, account, nowMs, lastLedgerSequence });
+    const needForTx = { ...need, totalDrops: resolvedAmountDrops };
+    const tx = gifts.buildDonorEscrowCreate({ need: needForTx, condition: started.condition, account, nowMs, lastLedgerSequence });
     await deliveryStore.logNeedEvent(needId, 'gift_requested', account || 'donor', 'donor',
-      { requestId: started.id, method, destinationTag: need.destinationTag }, nowMs);
+      { requestId: started.id, method, destinationTag: need.destinationTag, ...(quoteAudit ? { quoteId: quoteAudit.quoteId, quoteSource: quoteAudit.quoteSource, quoteRateUsdPerXrp: quoteAudit.quoteRateUsdPerXrp } : {}) }, nowMs);
     let reserveCheck = null;
     if (account && ledger && typeof ledger.checkDonorReserve === 'function') {
       try {
-        reserveCheck = await ledger.checkDonorReserve({ address: account, escrowAmountDrops: String(need.totalDrops) });
+        reserveCheck = await ledger.checkDonorReserve({ address: account, escrowAmountDrops: resolvedAmountDrops });
       } catch {
         reserveCheck = null;
       }
     }
     const out = {
       network: NETWORK,
-      gift: { id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: heldUntilOf(started), condition: started.condition },
+      gift: {
+        id: started.id, method, needId, destinationTag: need.destinationTag, heldUntil: heldUntilOf(started), condition: started.condition,
+        amountDrops: resolvedAmountDrops,
+        ...(quoteAudit ? { quote: { id: quoteAudit.quoteId, rateUsdPerXrp: quoteAudit.quoteRateUsdPerXrp, source: quoteAudit.quoteSource, quotedAt: quoteAudit.quotedAt, expiresAt: quoteAudit.quoteExpiresAt } } : {}),
+      },
       releaseKit: { url: `/v1/custody/release-kits/${started.condition}`, backupUrl: `/v1/custody/release-kits/${started.condition}/backup`, keys: { vendor: keys.vendor.keyId, charity: keys.charity.keyId } },
       unsignedTx: tx,
       ...(reserveCheck ? { reserveCheck } : {}),
@@ -1418,7 +1461,7 @@ function createDonorRoutes({
     let kitError;
     try {
       kitError = await checkReleaseKitShape({ sealedEnvelope: body.sealedEnvelope, oracleShares: body.oracleShares }, {
-        condition, needId: need.id, destination: need.vendorAddress, destinationTag: need.destinationTag, amountDrops: String(need.totalDrops),
+        condition, needId: need.id, destination: need.vendorAddress, destinationTag: need.destinationTag, amountDrops: String(escrow.amountDrops),
       }, keys, { requirePostQuantum });
     } catch {
       kitError = 'release_kit_wrong_gift';
@@ -1487,7 +1530,7 @@ function createDonorRoutes({
       oracleShares: body.oracleShares,
       destination: need.vendorAddress,
       destinationTag: need.destinationTag,
-      amountDrops: String(need.totalDrops),
+      amountDrops: String(escrow.amountDrops),
       cancelAfter: newCancelAfter,
       method,
       donorAccount: account || escrow.owner || null,
@@ -1628,7 +1671,7 @@ function createDonorRoutes({
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleGiftRecords(request, response, url), true;
       }
-      for (const [re, handler] of [[ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.refundStatus, handleRefundStatus], [ROUTES.rollover, handleRollover]]) {
+      for (const [re, handler] of [[ROUTES.quote, handleQuote], [ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.refundStatus, handleRefundStatus], [ROUTES.rollover, handleRollover]]) {
         const m = re.exec(path);
         if (!m) continue;
         if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;

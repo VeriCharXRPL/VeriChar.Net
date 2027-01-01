@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ApiClient } from '../../api/client.ts';
 import { AmountReveal, AmountText } from '../../ui/Amount.tsx';
 import { Body, Button, Field, Note, Row, Title, Workspace, FOOTER_LINE } from '../../ui/kit.tsx';
@@ -9,7 +9,7 @@ import { theme } from '../../ui/theme.ts';
 import { TRADE_CATEGORIES, TRADE_LABEL } from '../../veripro/model.ts';
 import {
   canManageNeed, DEFAULT_SHIPPING_TIERS, emptyNeedForm, filterNeeds, formFromNeed, needPreview,
-  needStatusLabel, SETTLEMENT_FIELD_LABEL, validateNeedForm, type CharityNeed, type NeedFilter, type NeedForm,
+  needStatusLabel, validateNeedForm, type CharityNeed, type NeedFieldKey, type NeedFilter, type NeedForm,
 } from '../../state/charityNeeds.ts';
 
 const ERRORS: Record<string, string> = {
@@ -47,12 +47,28 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
   const [form, setForm] = useState<NeedForm | null>(null);
   const [editing, setEditing] = useState<CharityNeed | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
-  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<NeedFieldKey, string>>>({});
   const [confirmWithdraw, setConfirmWithdraw] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
   const mounted = useRef(true);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const fieldY = useRef<Partial<Record<NeedFieldKey, number>>>({});
+  const itemRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const quantityRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const amountUsdRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const descriptionRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const listingDaysRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const cancelAfterDaysRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const inputRefs: Record<NeedFieldKey, RefObject<ComponentRef<typeof TextInput> | null>> = {
+    item: itemRef,
+    quantity: quantityRef,
+    amountUsd: amountUsdRef,
+    description: descriptionRef,
+    listingDays: listingDaysRef,
+    cancelAfterDays: cancelAfterDaysRef,
+  };
 
   const load = useCallback(async (): Promise<CharityNeed[] | null> => {
     try {
@@ -78,20 +94,28 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     return () => { mounted.current = false; };
   }, [api, load]);
 
-  const set = (k: keyof NeedForm, v: string) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const set = (k: keyof NeedForm, v: string) => {
+    setForm((f) => (f ? { ...f, [k]: v } : f));
+    if (k in fieldErrors) {
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[k as NeedFieldKey];
+        return next;
+      });
+    }
+  };
   const start = (n: CharityNeed | null) => {
     setEditing(n);
     setChooseTrade(false);
     const initial = n ? formFromNeed(n) : { ...emptyNeedForm(), tradeCategory: 'general_contracting' };
     const locked = Boolean(n && (n.claimed || n.claimedByPro || n.vendor));
     setForm({ ...initial, postalCode: initial.postalCode || (locked ? '' : charity?.postalCode || '') });
-
-    setSettlementOpen(false);
+    setFieldErrors({});
     setRevealed(null);
     setConfirmWithdraw(null);
     setMsg(null);
   };
-  const close = () => { setForm(null); setEditing(null); };
+  const close = () => { setForm(null); setEditing(null); setFieldErrors({}); };
 
   const run = async (fn: () => Promise<void>) => {
     if (working.current) return;
@@ -100,14 +124,21 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     finally { working.current = false; if (mounted.current) setBusy(false); }
   };
 
+  const focusField = (field: NeedFieldKey) => {
+    const y = fieldY.current[field];
+    if (typeof y === 'number') scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
+    inputRefs[field].current?.focus?.();
+  };
+
   const save = (intent: 'draft' | 'publish' | 'save') => run(async () => {
     if (!form) return;
     const v = validateNeedForm(form, Date.now(), editing);
     if (!v.ok) {
-      setMsg({ kind: 'err', text: v.error });
-      if (v.error.startsWith('Enter the settlement')) setSettlementOpen(true);
+      setFieldErrors(v.errors);
+      focusField(v.field);
       return;
     }
+    setFieldErrors({});
     if (editing) {
       if (editing.claimed || editing.claimedByPro || editing.vendor) {
         delete v.body.tradeCategory;
@@ -190,22 +221,20 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
     const preview = needPreview(form);
     const canPublish = charity?.canPublish !== false;
     return (
-      <Workspace subtitle="Charity" onMenu={onMenu}>
+      <Workspace home subtitle="Charity" onMenu={onMenu} scrollRef={scrollRef}>
         <Title>{editing ? 'Edit need' : 'Post a need'}</Title>
-        <Field label="Item" value={form.item} onChangeText={(v) => set('item', v)} maxLength={120} />
-        <Field label="Quantity" value={form.quantity} onChangeText={(v) => set('quantity', v)} keyboardType="number-pad" maxLength={7} />
-        <Field label="Total invoice amount (USD)" value={form.amountUsd} onChangeText={(v) => set('amountUsd', v)} keyboardType="decimal-pad" maxLength={12} placeholder="250.00" />
-        <View style={st.amount}>
-          <AmountText sources={[preview]} open={revealed === 'preview'} onToggle={() => setRevealed((o) => toggleReveal(o, 'preview'))} style={st.amountText} />
-          <AmountReveal sources={[preview]} open={revealed === 'preview'} style={st.sub} />
+        <View onLayout={(ev) => { fieldY.current.item = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={itemRef} label="Item" value={form.item} onChangeText={(v) => set('item', v)} maxLength={120} error={fieldErrors.item} />
         </View>
-        <Button kind="ghost" label={settlementOpen ? 'Hide settlement details' : form.unitPriceXrp ? 'Edit settlement details' : 'Add settlement details from vendor invoice'} onPress={() => setSettlementOpen((o) => !o)} />
-        {settlementOpen ? (
-          <>
-            <Field label={SETTLEMENT_FIELD_LABEL} value={form.unitPriceXrp} onChangeText={(v) => set('unitPriceXrp', v)} keyboardType="decimal-pad" maxLength={19} />
-            <Body muted>Use the exact amount on the vendor’s invoice. VeriChar does not convert currencies.</Body>
-          </>
-        ) : null}
+        <View onLayout={(ev) => { fieldY.current.quantity = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={quantityRef} label="Quantity" value={form.quantity} onChangeText={(v) => set('quantity', v)} keyboardType="number-pad" maxLength={7} error={fieldErrors.quantity} />
+        </View>
+        <View onLayout={(ev) => { fieldY.current.amountUsd = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={amountUsdRef} label="Total invoice amount (USD)" value={form.amountUsd} onChangeText={(v) => set('amountUsd', v)} keyboardType="decimal-pad" maxLength={12} placeholder="250.00" error={fieldErrors.amountUsd} />
+        </View>
+        <View style={st.amount}>
+          <AmountText sources={[preview]} open={false} onToggle={() => undefined} style={st.amountText} />
+        </View>
         <Body muted>Trade</Body>
         {editing && (editing.claimed || editing.claimedByPro || editing.vendor) ? (
           <Body>{TRADE_LABEL[form.tradeCategory ?? 'general_contracting'] ?? form.tradeCategory ?? ''}</Body>
@@ -225,7 +254,9 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
         <Field label="ZIP code" value={form.postalCode ?? ''} onChangeText={(v) => set('postalCode', v)} maxLength={12}
           editable={!editing || !(editing.claimed || editing.claimedByPro || editing.vendor)} />
 
-        <Field label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline />
+        <View onLayout={(ev) => { fieldY.current.description = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={descriptionRef} label="Description" value={form.description} onChangeText={(v) => set('description', v)} maxLength={1000} multiline error={fieldErrors.description} />
+        </View>
 
         <Body muted>Published needs open on VeriPro so any verified pro in that trade can accept and fulfill them.</Body>
 
@@ -237,8 +268,12 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
             </View>
           ))}
         </Row>
-        <Field label="Days the listing stays open" value={form.listingDays} onChangeText={(v) => set('listingDays', v)} keyboardType="number-pad" maxLength={3} />
-        <Field label="Refund window (days)" value={form.cancelAfterDays} onChangeText={(v) => set('cancelAfterDays', v)} keyboardType="number-pad" maxLength={3} />
+        <View onLayout={(ev) => { fieldY.current.listingDays = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={listingDaysRef} label="Days the listing stays open" value={form.listingDays} onChangeText={(v) => set('listingDays', v)} keyboardType="number-pad" maxLength={3} error={fieldErrors.listingDays} />
+        </View>
+        <View onLayout={(ev) => { fieldY.current.cancelAfterDays = ev.nativeEvent.layout.y; }}>
+          <Field inputRef={cancelAfterDaysRef} label="Refund window (days)" value={form.cancelAfterDays} onChangeText={(v) => set('cancelAfterDays', v)} keyboardType="number-pad" maxLength={3} error={fieldErrors.cancelAfterDays} />
+        </View>
         <Body muted>If delivery is not confirmed within this window, the donor’s gift can be returned to the donor.</Body>
         {note}
         {editing ? (
@@ -260,7 +295,7 @@ export function CharityNeeds({ api, onMenu }: { api: ApiClient; onMenu: () => vo
 
   const shown = filterNeeds(needs ?? [], filter);
   return (
-    <Workspace subtitle="Charity" onMenu={onMenu}>
+    <Workspace home subtitle="Charity" onMenu={onMenu}>
       <Title>Itemized needs</Title>
       {charity ? <Body muted>{charity.organizationName}{charity.einMasked ? ' · EIN ' + charity.einMasked : ''}</Body> : null}
       <Button label="Post a need" disabled={!needs || busy} onPress={() => start(null)} />

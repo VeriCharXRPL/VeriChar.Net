@@ -598,7 +598,6 @@ describe('Charity portal runtime form', () => {
     for (const name of c.fields) assert.equal(/vendor/i.test(name), false, 'unexpected form field ' + name);
     c.form.item.value = 'Winter coats';
     c.form.quantity.value = '2';
-    c.form.unitPriceXrp.value = '5';
     c.form.amountUsd.value = '100';
     c.form.description.value = 'Warm coats for families.';
     await c.form.dispatch('input');

@@ -830,22 +830,73 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     setMethod(next.getAttribute('data-method')); next.focus();
   });
 
+  let currentQuote = null;
   function openGive(id) {
     current = needs.find((n) => n.id === id);
     if (!current) return;
+    currentQuote = null;
     $('#needsView').hidden = true; $('#mineView').hidden = true; $('#bioView').hidden = true; $('#giveView').hidden = false;
-    $('#giveNeed').innerHTML = `<p class="note">For ${esc(current.charity && current.charity.name ? current.charity.name : 'a verified charity')}</p>
-      <h3 style="margin-top:4px">${esc(current.quantity)} × ${esc(current.item)} · ${usdLabel(current.amountUsd) ? esc(usdLabel(current.amountUsd)) + ' invoice · locks ' : ''}${xrpFmt(current.totalXrp)}</h3>
-      <div class="terms"><div><span>Paid only to</span><b>${esc(current.vendor.name)}</b><small class="note mono">${esc(short(current.vendor.address))}</small></div>
-      <div><span>Gift tag</span><b class="tag">${esc(current.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
-      <div><span>Refund window opens</span><b>${esc(current.cancelAfterDays)} days after you give</b></div></div>`;
+    const renderHeader = (n, q, failed = false) => {
+      const xrpLine = q ? xrpFmt(q.amountXrp) : (n.totalXrp ? xrpFmt(n.totalXrp) : (failed ? '' : 'Loading…'));
+      const usd = usdLabel(n.amountUsd);
+      const amtLine = [usd, xrpLine].filter(Boolean).join(' · ');
+      $('#giveNeed').innerHTML = `<p class="note">For ${esc(n.charity && n.charity.name ? n.charity.name : 'a verified charity')}</p>
+        <h3 style="margin-top:4px">${esc(n.quantity)} × ${esc(n.item)}${amtLine ? ' · ' + esc(amtLine) : ''}</h3>
+        <div class="terms"><div><span>Paid only to</span><b>${esc(n.vendor.name)}</b><small class="note mono">${esc(short(n.vendor.address))}</small></div>
+        <div><span>Gift tag</span><b class="tag">${esc(n.destinationTag)}</b><small class="note">Matches your gift to this need</small></div>
+        <div><span>Refund window opens</span><b>${esc(n.cancelAfterDays)} days after you give</b></div></div>`;
+    };
+    renderHeader(current, null);
     if (!giving.xaman) { $('#mXaman').disabled = true; setMethod('manual'); } else setMethod('xaman');
 
     showMsg($('#giveMsg'), '', ''); $('#signArea').innerHTML = '';
+    if (typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; }
+    async function loadCurrentQuote(target) {
+      if (!current || current.id !== target.id) return;
+      if (!target.totalDrops) $('#prepare').disabled = true;
+      showMsg($('#giveMsg'), '', '');
+      try {
+        const r = await api(`/v1/donor/needs/${target.id}/quote`, { method: 'POST', body: {} });
+        if (!current || current.id !== target.id) return;
+        if (r && r.ok && r.body && r.body.quote) {
+          currentQuote = r.body.quote;
+          renderHeader(target, currentQuote);
+          $('#signArea').innerHTML = '';
+          $('#prepare').disabled = false;
+          const ms = Math.max(5000, Date.parse(currentQuote.expiresAt) - Date.now() - 10000);
+          if (Number.isFinite(ms)) window._vcQuoteTimer = setTimeout(() => { void loadCurrentQuote(target); }, ms);
+          return;
+        }
+        if (!target.totalDrops) {
+          currentQuote = null;
+          renderHeader(target, null, true);
+          showMsg($('#giveMsg'), 'err', errorText(r && r.body, r && r.status));
+          $('#signArea').innerHTML = '';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button'; retryBtn.className = 'btn ghost'; retryBtn.textContent = 'Try again';
+          retryBtn.addEventListener('click', () => { void loadCurrentQuote(target); });
+          $('#signArea').appendChild(retryBtn);
+        }
+      } catch {
+        if (!target.totalDrops && current && current.id === target.id) {
+          currentQuote = null;
+          renderHeader(target, null, true);
+          showMsg($('#giveMsg'), 'err', ERRORS.network || 'Could not reach VeriChar.');
+          $('#signArea').innerHTML = '';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button'; retryBtn.className = 'btn ghost'; retryBtn.textContent = 'Try again';
+          retryBtn.addEventListener('click', () => { void loadCurrentQuote(target); });
+          $('#signArea').appendChild(retryBtn);
+        }
+      }
+    }
+    if (typeof api === 'function' && (!current.totalDrops || current.amountUsd)) {
+      void loadCurrentQuote(current);
+    }
     $('#giveTitle').focus && $('#giveTitle').setAttribute('tabindex', '-1');
     $('#giveTitle').focus();
   }
-  $('#backToNeeds').addEventListener('click', () => { selectTab('needs'); loadNeeds(); });
+  $('#backToNeeds').addEventListener('click', () => { if (typeof window._vcQuoteTimer === 'number') { clearTimeout(window._vcQuoteTimer); window._vcQuoteTimer = null; } selectTab('needs'); loadNeeds(); });
 
   $('#prepare').addEventListener('click', async () => {
     if (!current) return undefined;
@@ -869,36 +920,55 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     showMsg($('#giveMsg'), 'warn', 'Making your gift’s release lock on this device…');
     // The release lock is made HERE, on the donor's device. Only the condition, the sealed
     // envelope, and the two shares (one locked to the vendor's key, one to the charity's) are sent.
-    let kit;
-    try {
-      // H2: this device checks that the vendor's wallet and the charity's wallet really signed
-      // these release keys (XRPL signature or Xaman SignIn), so no one in the middle, including
-      // a compromised VeriChar server, can swap in a key of its own. M1: when both keys are
-      // hybrid, each share is wrapped with ML-KEM-768 + P-256 (post-quantum hybrid).
-      kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
-        need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: current.totalDrops },
-        keys: { vendor: keys.vendor, charity: keys.charity },
-        network,
-        requirePostQuantum: Boolean(giving.postQuantumRequired),
-      });
-    } catch (e) {
-      $('#prepare').disabled = false;
-      return showMsg($('#giveMsg'), 'err', e && /release_key_unverified/.test(String(e.message)) ? ERRORS.release_key_unverified : ERRORS.kit_failed);
+    async function fetchFreshQuote() {
+      const qr = await api(`/v1/donor/needs/${current.id}/quote`, { method: 'POST', body: {} });
+      if (qr && qr.ok && qr.body && qr.body.quote) {
+        currentQuote = qr.body.quote;
+        return currentQuote;
+      }
+      return null;
     }
-    // The verified signer of the charity key must be the listed charity wallet (when listed).
-    if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) {
-      $('#prepare').disabled = false;
-      return showMsg($('#giveMsg'), 'err', ERRORS.charity_wallet_mismatch);
+    let activeQuote = (typeof currentQuote !== 'undefined' && currentQuote && currentQuote.needId === current.id && Date.parse(currentQuote.expiresAt) > Date.now() + 10000) ? currentQuote : null;
+    if (!activeQuote && !current.totalDrops) {
+      activeQuote = await fetchFreshQuote();
+      if (!activeQuote) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
     }
-    const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
-    if (account) body.account = account;
-    const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
+    async function buildAndStart(q) {
+      const drops = q ? q.amountDrops : String(current.totalDrops);
+      let kit;
+      try {
+        kit = await window.VeriCharReleaseKit.createVerifiedReleaseKit({
+          need: { id: current.id, vendorAddress: current.vendor.address, destinationTag: current.destinationTag, totalDrops: drops },
+          keys: { vendor: keys.vendor, charity: keys.charity },
+          network,
+          requirePostQuantum: Boolean(giving.postQuantumRequired),
+        });
+      } catch (e) {
+        return { err: e && /release_key_unverified/.test(String(e.message)) ? ERRORS.release_key_unverified : ERRORS.kit_failed };
+      }
+      if (charityWallet && (!kit.verifiedKeys || !kit.verifiedKeys.charity || kit.verifiedKeys.charity.address !== charityWallet)) {
+        return { err: ERRORS.charity_wallet_mismatch };
+      }
+      const body = { method, condition: kit.condition, sealedEnvelope: kit.sealedEnvelope, oracleShares: kit.oracleShares };
+      if (q) body.quote = q;
+      if (account) body.account = account;
+      const r = await api(`/v1/donor/needs/${current.id}/gifts`, { method: 'POST', body });
+      return { kit, r, drops };
+    }
+    let attempt = await buildAndStart(activeQuote);
+    if (!attempt.err && !attempt.r.ok && attempt.r.body && attempt.r.body.error === 'quote_expired') {
+      const fresh = await fetchFreshQuote();
+      if (!fresh) { $('#prepare').disabled = false; return showMsg($('#giveMsg'), 'err', 'Live rate is temporarily unavailable. Try again.'); }
+      attempt = await buildAndStart(fresh);
+    }
     $('#prepare').disabled = false;
+    if (attempt.err) return showMsg($('#giveMsg'), 'err', attempt.err);
+    const { kit, r, drops } = attempt;
     if (!r.ok) return showMsg($('#giveMsg'), 'err', errorText(r.body, r.status));
     // Check what came back before showing it: it must lock exactly this need, with this device's condition.
     const t = r.body.unsignedTx || {};
     if (t.TransactionType !== 'EscrowCreate' || t.Condition !== kit.condition || t.Destination !== current.vendor.address
-      || t.DestinationTag !== current.destinationTag || t.Amount !== String(current.totalDrops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
+      || t.DestinationTag !== current.destinationTag || t.Amount !== String(drops)) return showMsg($('#giveMsg'), 'err', ERRORS.tx_mismatch);
     if (r.body.reserveCheck && r.body.reserveCheck.sufficient === false && r.body.reserveCheck.warning) {
       const rn = $('#reserveNote');
       if (rn) rn.insertAdjacentHTML('beforeend', `<p class="note" style="margin-top:6px"><b>Balance notice:</b> ${esc(r.body.reserveCheck.warning)}</p>`);

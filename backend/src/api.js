@@ -74,6 +74,7 @@ const { publicBioView, presentBio, protectedApplication, isProtectedCharity, PRO
 const { createDeliveryRoutes } = require('./deliveryApi');
 const { createDefaultDeliveryStore } = require('./deliveryStore');
 const { createDonorRoutes } = require('./donorApi');
+const { createCheckoutQuoteService } = require('./checkoutQuote');
 const { createVendorPortalRoutes } = require('./vendorPortalApi');
 const { createDefaultVendorStore } = require('./vendorStore');
 const enterpriseTrail = require('./enterpriseTrail');
@@ -453,6 +454,7 @@ function createApiServer({
   deliveryStore = createDefaultDeliveryStore(process.env),
   deliveryLedger = createDeliveryLedger({ openClient: openTestnetClient }),
   donorStore = createDefaultDonorStore(process.env),
+  checkoutQuote = null,
   accountSecurityStore = createDefaultAccountSecurityStore(process.env),
   // Mobile Companion M3: push devices + generic outbox (Testnet only; MOBILE_PUSH_ENABLED=true; direct APNs / FCM worker).
   mobilePushStore = createDefaultMobilePushStore(process.env, { getSession: (tokenHash) => accountSecurityStore.getSession(tokenHash) }),
@@ -656,6 +658,7 @@ function createApiServer({
     vendorStore,
     pushNotifier,
   });
+  const checkoutQuoteService = checkoutQuote || createCheckoutQuoteService({ now, signingSecret: Buffer.isBuffer(accountDataKey) ? accountDataKey.toString('hex') : undefined });
   const handleDonor = createDonorRoutes({
     sendJson,
     readBody,
@@ -672,6 +675,7 @@ function createApiServer({
     screeningGate,
     accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount },
     giftSecretKey: Buffer.isBuffer(accountDataKey) ? accountDataKey : null,
+    checkoutQuote: checkoutQuoteService,
   });
   const handleEnterpriseGrants = createEnterpriseGrantRoutes({
     sendJson,
@@ -685,6 +689,7 @@ function createApiServer({
     screeningGate,
     enterprisePortalUrl: siblingPortalUrl(portalUrl, 'enterprise'),
     now,
+    checkoutQuote: checkoutQuoteService,
   });
   const noLlsReconcile = createNoLlsReconciler({
     donorStore,

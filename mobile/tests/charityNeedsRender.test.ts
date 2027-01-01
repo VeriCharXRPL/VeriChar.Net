@@ -38,6 +38,8 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
   };
   let needs = initial;
   const calls: Array<{ action: string; id?: string; body?: Any }> = [];
+  const scrollCalls: Array<{ y: number; animated?: boolean }> = [];
+  const focusedLabels: string[] = [];
   const control: {
   releaseError: boolean; reserved: boolean; failure?: { code?: string; remove?: boolean; listFails?: boolean; released?: boolean; success?: boolean };
   listFails?: boolean; lists: number; claimDuringEdit?: boolean;
@@ -118,9 +120,24 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
   });
 
   let tree: Any;
+  const attachRefs = (node: Any) => {
+    if (node == null || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const n of node) attachRefs(n); return; }
+    if (node.props) {
+      if (node.type === stubs.Workspace && node.props.scrollRef && !node.props.scrollRef.current) {
+        node.props.scrollRef.current = { scrollTo: (o: { y: number; animated?: boolean }) => { scrollCalls.push(o); } };
+      }
+      if (node.type === stubs.Field && node.props.inputRef && !node.props.inputRef.current) {
+        const lbl = node.props.label;
+        node.props.inputRef.current = { focus: () => { focusedLabels.push(lbl); } };
+      }
+      attachRefs(node.props.children);
+    }
+  };
   const render = () => {
     index = 0;
     tree = module.exports.CharityNeeds({ api, onMenu() {} });
+    attachRefs(tree);
     while (effects.length) effects.shift()!();
   };
   const settle = async () => {
@@ -158,7 +175,7 @@ function mount(initial: CharityNeed[] = [], actualCopy = false) {
     await settle();
   };
   return {
-    calls, control, named, text, button, press, fill,
+    calls, control, named, all, text, button, press, fill, scrollCalls, focusedLabels,
     async start() { render(); await settle(); },
   };
 }
@@ -171,14 +188,15 @@ test('CharityNeeds renders a form that submits without a vendor and shows Awaiti
   await s.fill('Item', 'Winter coats');
   await s.fill('Quantity', '2');
   await s.fill('Total invoice amount (USD)', '100');
-  await s.press('Add settlement details from vendor invoice');
-  await s.fill(needsState.SETTLEMENT_FIELD_LABEL, '5');
+  assert.equal(s.named('Field').some((f) => /settlement|xrp/i.test(f.props.label)), false);
   await s.fill('Description', 'Warm coats for families.');
   await s.press('Publish need');
 
   assert.equal(s.calls.length, 1, s.text());
   const body = s.calls[0]!.body;
   assert.equal(body.item, 'Winter coats');
+  assert.equal(body.amountUsd, '100.00');
+  assert.equal(Object.hasOwn(body, 'unitPriceXrp'), false);
   assert.equal(Object.hasOwn(body, 'vendorName'), false);
   assert.equal(Object.hasOwn(body, 'vendorAddress'), false);
   assert.ok(s.text().includes('Awaiting verified pro'), s.text());
@@ -357,4 +375,45 @@ test('CharityNeeds refreshes the editor when the need was claimed during editing
   assert.equal(zip.props.value, '73301');
   assert.equal(zip.props.editable, false);
   assert.equal(s.button('Plumbing'), undefined);
+});
+
+test('CharityNeeds: uses <Workspace home> (no card-in-card), puts validation errors at each field, scrolls & focuses first invalid field, and posts USD-only without XRP', async () => {
+  const s = mount();
+  await s.start();
+  await s.press('Post a need');
+
+  const workspaces = s.named('Workspace');
+  assert.ok(workspaces.length >= 1);
+  assert.equal(workspaces[0]!.props.home, true, 'form uses clean <Workspace home> with no outer card border');
+
+  assert.equal(s.named('Field').some((f: Any) => /settlement|xrp/i.test(f.props.label)), false);
+  assert.equal(s.named('Button').some((b: Any) => /settlement/i.test(b.props.label)), false);
+
+  // Trigger onLayout on field wrappers so scrollTo receives Y positions
+  const views = s.all().filter((v: Any) => v.type === 'View' && typeof v.props.onLayout === 'function');
+  views.forEach((v: Any, i: number) => v.props.onLayout({ nativeEvent: { layout: { y: (i + 1) * 80 } } }));
+
+  // Submit blank form -> errors sit at each invalid field, and first invalid field (Item) is scrolled + focused
+  await s.press('Publish need');
+  assert.equal(s.calls.length, 0);
+  const itemF = s.named('Field').find((f: Any) => f.props.label === 'Item')!;
+  const usdF = s.named('Field').find((f: Any) => f.props.label === 'Total invoice amount (USD)')!;
+  const descF = s.named('Field').find((f: Any) => f.props.label === 'Description')!;
+  assert.match(String(itemF.props.error), /item name/i);
+  assert.match(String(usdF.props.error), /total dollar amount/i);
+  assert.match(String(descF.props.error), /description/i);
+  assert.equal(s.focusedLabels[0], 'Item');
+  assert.ok(s.scrollCalls.length >= 1);
+
+  // Fill Brianne's exact test case (Blanket, qty 1, $20.22, Shelter) -> publishes cleanly with USD only
+  await s.fill('Item', 'Blanket');
+  await s.fill('Quantity', '1');
+  await s.fill('Total invoice amount (USD)', '20.22');
+  await s.fill('Description', 'Shelter');
+  await s.press('Publish need');
+
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0]!.body.item, 'Blanket');
+  assert.equal(s.calls[0]!.body.amountUsd, '20.22');
+  assert.equal(Object.hasOwn(s.calls[0]!.body, 'unitPriceXrp'), false);
 });
