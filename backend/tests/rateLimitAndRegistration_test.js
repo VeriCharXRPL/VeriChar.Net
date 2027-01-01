@@ -349,4 +349,78 @@ describe('Rate limiting, client IP and registration hardening', () => {
       }
     }
   });
+
+  async function twoProsWithSessions(f) {
+    const headers = [];
+    for (const i of [0, 1]) {
+      const reg = await registerPro(f, i, 'limits' + i + '@example.org');
+      assert.equal(reg.status, 201, JSON.stringify(reg.body));
+      await f.veriproStore.updateMember(reg.body.member.id, { status: 'verified' });
+    }
+    const session = async (i) => {
+      const token = createSessionToken();
+      await f.charityPortalStore.createSession({
+        tokenHash: sha256(token), applicationId: randomUUID(), address: wallets[i].classicAddress,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(), authMethod: 'wallet',
+      });
+      return { authorization: 'Bearer ' + token };
+    };
+    headers.push(await session(0), await session(1));
+    return { headers, session };
+  }
+
+  it('VeriPro release-claim is limited per member and recovers after a minute', async () => {
+    let clock = Date.now();
+    const f = await boot({ now: () => clock });
+    const { headers, session } = await twoProsWithSessions(f);
+    const id = randomUUID();
+    let releases = 0;
+    f.charityPortalStore.releaseClaim = async () => { releases++; return { released: true }; };
+    const release = (h) => req(f.base, 'POST', '/v1/veripro/jobs/' + id + '/release-claim', { headers: h, body: {} });
+    assert.equal((await release({})).status, 401);
+    for (let i = 0; i < 20; i++) {
+      const r = await release(headers[0]);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    }
+    const blocked = await fetch(f.base + '/v1/veripro/jobs/' + id + '/release-claim', {
+      method: 'POST', headers: { ...headers[0], 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.8' }, body: '{}',
+    });
+    assert.equal(blocked.status, 429);
+    assert.deepEqual(await blocked.json(), { error: 'rate_limited' });
+    assert.ok(Number(blocked.headers.get('retry-after')) >= 1);
+    assert.equal((await release(await session(0))).status, 429, 'a new session does not reset the member limit');
+    assert.equal(releases, 20);
+    assert.equal((await release(headers[1])).status, 200);
+    clock += 60_000;
+    assert.equal((await release(headers[0])).status, 200);
+  });
+
+  it('VeriPro job list, detail and escrow reads share a generous per-member limit', async () => {
+    let clock = Date.now();
+    const f = await boot({ now: () => clock });
+    const { headers } = await twoProsWithSessions(f);
+    const id = randomUUID();
+    const paths = ['/v1/veripro/jobs', '/v1/veripro/jobs/' + id, '/v1/veripro/jobs/' + id + '/escrow'];
+    for (const [start, path] of [[0, paths[1]], [1, paths[2]]]) {
+      const memberHeaders = headers[start];
+      const list = await req(f.base, 'GET', paths[0], { headers: memberHeaders });
+      assert.equal(list.status, 200, JSON.stringify(list.body));
+      for (let i = 1; i < 300; i++) {
+        const p = i < 200 ? paths[i % paths.length] : path;
+        const r = await req(f.base, 'GET', p, { headers: memberHeaders });
+        assert.notEqual(r.status, 429, p + ' request ' + (i + 1));
+        assert.ok([200, 404].includes(r.status), JSON.stringify(r));
+      }
+      for (const p of paths) {
+        const r = await fetch(f.base + p, { headers: memberHeaders });
+        assert.equal(r.status, 429, p);
+        assert.deepEqual(await r.json(), { error: 'rate_limited' });
+        assert.ok(Number(r.headers.get('retry-after')) >= 1);
+      }
+      assert.equal((await req(f.base, 'GET', paths[0])).status, 200);
+    }
+    clock += 60_000;
+    for (const h of headers) assert.equal((await req(f.base, 'GET', paths[0], { headers: h })).status, 200);
+  });
+
 });

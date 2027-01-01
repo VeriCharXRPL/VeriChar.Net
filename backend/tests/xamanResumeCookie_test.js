@@ -111,7 +111,7 @@ describe('charity Xaman sign-in resumes from the HttpOnly cookie', () => {
       });
       const okBody = await ok.json();
       // The cookie proof passed the secret check; the unlinked test wallet is then refused on its own merits.
-      assert.deepEqual([ok.status, okBody.error], [403, 'wallet_not_linked'], JSON.stringify(okBody));
+      assert.deepEqual([ok.status, okBody], [403, { error: 'wallet_not_linked' }], JSON.stringify(okBody));
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
