@@ -39,6 +39,7 @@ it('purges confidentiality fingerprints daily without overlapping runs and stops
     server = await start({
       env: { PORT: '3000', DATABASE_URL: 'postgres://localhost/app' },
       migrate: async () => { migrations += 1; },
+      processPrivateData: async () => {},
       createServer: () => instance,
       log() {},
       purgeConfidentiality: async () => {

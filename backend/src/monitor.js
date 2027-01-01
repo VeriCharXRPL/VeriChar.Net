@@ -19,26 +19,25 @@ const xrpl = require('xrpl');
  */
 function extractDeliveredAmount(txResult) {
   const meta = txResult.meta || txResult.metaData || {};
-  const engineResult =
-    meta.TransactionResult
-    || txResult.engine_result
-    || txResult.engineResult
-    || '';
+  // Only the ledger metadata result counts; preliminary engine_result values are not final.
+  const engineResult = typeof meta.TransactionResult === 'string' ? meta.TransactionResult : '';
 
   // validated only when the field is explicitly true
   const validated = txResult.validated === true;
 
-  if (engineResult !== 'tesSUCCESS') {
+  if (!validated || engineResult !== 'tesSUCCESS') {
     return { delivered: null, engineResult, validated };
   }
 
-  // XRPL docs: use delivered_amount, not Amount
+  // XRPL docs: use delivered_amount, not Amount. It is the string 'unavailable' for some
+  // payments validated before 2014-01-20; that is not an amount.
   let delivered = null;
   if (meta.delivered_amount !== undefined) {
     delivered = meta.delivered_amount;
   } else if (meta.DeliveredAmount !== undefined) {
     delivered = meta.DeliveredAmount;
   }
+  if (delivered === 'unavailable') delivered = null;
 
   return {
     delivered,

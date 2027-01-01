@@ -21,7 +21,7 @@ describe('server boot and auto-migration', () => {
   it('skips migrations when DATABASE_URL is unset or blank', async () => {
     for (const DATABASE_URL of [undefined, '', '   ']) {
       let calls = 0;
-      const server = await start({ env: { PORT: await freePort(), DATABASE_URL }, migrate: async () => { calls += 1; }, createServer: fakeServer, log: quiet });
+      const server = await start({ env: { PORT: await freePort(), DATABASE_URL }, migrate: async () => { calls += 1; }, processPrivateData: async () => {}, createServer: fakeServer, log: quiet });
       assert.equal(calls, 0);
       assert.ok(server.listening);
       await close(server);
@@ -33,6 +33,7 @@ describe('server boot and auto-migration', () => {
     const server = await start({
       env: { PORT: await freePort(), DATABASE_URL: ' postgres://user@db.internal/app ' },
       migrate: async ({ connectionString }) => { order.push(`migrate:${connectionString}`); },
+      processPrivateData: async () => {},
       createServer: () => { order.push('create'); return fakeServer(); },
       log: quiet,
     });
@@ -58,11 +59,15 @@ describe('server boot and auto-migration', () => {
   it('runMigrations applies every .sql file in order on the given pool and leaves it open', async () => {
     const queries = [];
     let ended = false;
-    const pool = { query: async (sql) => { queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
+    const locks = [];
+    const recorded = [];
+    const pool = { query: async (sql, params) => { if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] }; if (sql.startsWith('INSERT INTO schema_migrations')) { recorded.push(params[0]); return { rows: [] }; } if (sql.startsWith('DO $$') && sql.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) return { rows: [] }; (/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql) ? locks : queries).push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
     const applied = await runMigrations({ pool, log: quiet });
+    assert.deepEqual(locks, ['SELECT pg_advisory_lock($1)', 'SELECT pg_advisory_unlock($1)']);
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
+    assert.deepEqual(recorded, applied);
     assert.equal(queries.length, applied.length + 4);
     assert.match(queries[cleanup + 1], /^SELECT pg_try_advisory_lock/);
     assert.match(queries[cleanup + 3], /^SELECT pg_advisory_unlock/);

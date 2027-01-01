@@ -89,11 +89,11 @@ function pgConflict(err) {
  * same AES-256-GCM application-data key and JSON shape charity applications use, so the shared
  * donor / custody path can read the applicant's linked XRPL wallet (charityWallet).
  */
-function sealAnchorPrivateData(applicant) {
+function sealAnchorPrivateData(applicant, anchorId) {
   return encryptPrivateData({
     organizationName: applicant.organizationName,
     xrplAccount: applicant.xrplAddress,
-  });
+  }, undefined, { id: anchorId, kind: 'verinow_relief' });
 }
 
 function anchorWalletReadable(row, applicant) {
@@ -217,7 +217,7 @@ function createMemoryVeriNowStore() {
       if (cur) cur.applicationId = applicant.id;
       const existing = anchors.get(applicant.id);
       if (!existing || !anchorWalletReadable(existing, applicant)) {
-        const sealed = sealAnchorPrivateData(applicant);
+        const sealed = sealAnchorPrivateData(applicant, applicant.id);
         const at = new Date().toISOString();
         anchors.set(applicant.id, {
           id: applicant.id,
@@ -442,11 +442,11 @@ function createPgVeriNowStore({ pool, getPool: providePool } = {}) {
         // Anchors written before private_data was sealed hold empty bytes; re-seal those so the
         // shared donor path can read the applicant's linked wallet.
         const { rows } = await getPool().query(
-          'SELECT private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
+          'SELECT id, kind, private_data, private_nonce, private_auth_tag FROM applications WHERE id = $1',
           [applicant.applicationId]
         );
         if (rows[0] && !anchorWalletReadable(rows[0], applicant)) {
-          const resealed = sealAnchorPrivateData(applicant);
+          const resealed = sealAnchorPrivateData(applicant, applicant.applicationId);
           await getPool().query(
             'UPDATE applications SET private_data = $2, private_nonce = $3, private_auth_tag = $4, updated_at = $5 WHERE id = $1',
             [applicant.applicationId, resealed.data, resealed.nonce, resealed.authTag, at]
@@ -454,7 +454,7 @@ function createPgVeriNowStore({ pool, getPool: providePool } = {}) {
         }
         return applicant.applicationId;
       }
-      const sealed = sealAnchorPrivateData(applicant);
+      const sealed = sealAnchorPrivateData(applicant, applicant.id);
       const sql = [
         'INSERT INTO applications (',
         '  id, kind, public_name, public_summary, xrpl_account, public_listing,',

@@ -1,8 +1,8 @@
 /**
  * VeriChar: redirect paths that end in encoded trailing whitespace to the canonical path.
  *
- * STATUS: PREPARED FOR REVIEW. NOT DEPLOYED. Deploying it is a Cloudflare change and needs
- * Brianne's explicit approval. See docs/security/encoded-path-csp-gap.md.
+ * STATUS: DEPLOYED on Cloudflare (Dec 17, 2026) on the routes in wrangler.toml. Changing it is a
+ * Cloudflare change and needs Brianne's explicit approval. See docs/security/encoded-path-csp-gap.md.
  *
  * Why: Render serves e.g. /charity.html%20 with the charity.html body, but matches its header
  * rules against the path as written, so the response has no Content-Security-Policy and no

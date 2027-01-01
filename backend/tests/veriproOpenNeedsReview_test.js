@@ -51,7 +51,7 @@ async function createVerifiedCharity({ applicationStore, portalStore, charityWal
     taxId: ein,
     contactEmail: 'ops@riverrelief.org',
     xrplAccount: charityWallet.classicAddress,
-  }, Buffer.from(DATA_KEY, 'hex'));
+  }, Buffer.from(DATA_KEY, 'hex'), { id: appId, kind: 'charity' });
   await applicationStore.create({
     id: appId,
     kind: 'charity',

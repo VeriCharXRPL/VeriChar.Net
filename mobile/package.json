@@ -46,5 +46,9 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.3.4",
     "typescript": "~5.9.2"
+  },
+  "overrides": {
+    "node-forge": "1.7.0",
+    "ws@7": "7.5.16"
   }
 }

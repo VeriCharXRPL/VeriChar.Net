@@ -72,7 +72,7 @@ async function matchedJobsFixture({ pgUrl = null } = {}) {
     const enc = encryptPrivateData({
       legalName: name, taxId: '12-' + String(3456700 + (++sequence)), contactEmail: 'ops@riverrelief.org',
       xrplAccount: wallet.classicAddress,
-    }, Buffer.from(DATA_KEY, 'hex'));
+    }, Buffer.from(DATA_KEY, 'hex'), { id, kind: 'charity' });
     await applicationStore.create({
       id, kind: 'charity', publicListing: true, publicName: name, publicSummary: 'Community relief',
       xrplAccount: wallet.classicAddress,
