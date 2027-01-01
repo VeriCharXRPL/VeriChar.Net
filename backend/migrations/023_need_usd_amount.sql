@@ -8,7 +8,13 @@
 -- every surface then shows "Invoice total pending" instead of a made-up figure.
 -- Idempotent: safe to run on every boot.
 
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS amount_usd_cents BIGINT;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'amount_usd_cents' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS amount_usd_cents BIGINT;
+  END IF;
+END
+$guard$;
 
 -- pg_constraint lookups are scoped to this table (conrelid): see 007.
 DO $$

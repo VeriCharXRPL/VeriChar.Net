@@ -27,6 +27,7 @@
 -- funds. VeriChar holds no funds and charges no fee.
 
 -- 1. Carrier codes.
+-- Select the target constraints before reading their definitions: other schemas may be dropped concurrently.
 DO $$
 DECLARE
   t TEXT;
@@ -34,9 +35,11 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY['delivery_shipping_tracking', 'charity_delivery_notifications'] LOOP
     IF NOT EXISTS (
-      SELECT 1 FROM pg_constraint
-      WHERE conrelid = t::regclass AND conname = t || '_carrier_check'
-        AND pg_get_constraintdef(oid) LIKE '%ltl_freight%'
+      WITH current_constraint AS MATERIALIZED (
+        SELECT oid FROM pg_constraint
+        WHERE conrelid = t::regclass AND conname = t || '_carrier_check'
+      )
+      SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%ltl_freight%'
     ) THEN
       EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', t, t || '_carrier_check');
       EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I CHECK (%s)', t, t || '_carrier_check', allowed);
@@ -49,10 +52,12 @@ $$;
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'delivery_shipping_tracking'::regclass
-      AND conname = 'delivery_shipping_tracking_tracking_number_check'
-      AND pg_get_constraintdef(oid) LIKE '%{6,34}%'
+    WITH current_constraint AS MATERIALIZED (
+      SELECT oid FROM pg_constraint
+      WHERE conrelid = 'delivery_shipping_tracking'::regclass
+        AND conname = 'delivery_shipping_tracking_tracking_number_check'
+    )
+    SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%{6,34}%'
   ) THEN
     ALTER TABLE delivery_shipping_tracking DROP CONSTRAINT IF EXISTS delivery_shipping_tracking_tracking_number_check;
     ALTER TABLE delivery_shipping_tracking ADD CONSTRAINT delivery_shipping_tracking_tracking_number_check
@@ -60,10 +65,12 @@ BEGIN
   END IF;
 
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint
-    WHERE conrelid = 'delivery_shipping_tracking'::regclass
-      AND conname = 'delivery_shipping_tracking_encrypted_shape'
-      AND pg_get_constraintdef(oid) LIKE '%octet_length(tracking_ciphertext) >= 6%'
+    WITH current_constraint AS MATERIALIZED (
+      SELECT oid FROM pg_constraint
+      WHERE conrelid = 'delivery_shipping_tracking'::regclass
+        AND conname = 'delivery_shipping_tracking_encrypted_shape'
+    )
+    SELECT 1 FROM current_constraint WHERE pg_get_constraintdef(oid) LIKE '%octet_length(tracking_ciphertext) >= 6%'
   ) THEN
     ALTER TABLE delivery_shipping_tracking DROP CONSTRAINT IF EXISTS delivery_shipping_tracking_encrypted_shape;
     ALTER TABLE delivery_shipping_tracking ADD CONSTRAINT delivery_shipping_tracking_encrypted_shape CHECK (
@@ -80,9 +87,27 @@ END
 $$;
 
 -- 3. Optional freight details (non-PII).
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS bill_of_lading_last4 TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS liftgate_required BOOLEAN;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS pallet_count INTEGER;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'bill_of_lading_last4' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS bill_of_lading_last4 TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'liftgate_required' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS liftgate_required BOOLEAN;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'pallet_count' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS pallet_count INTEGER;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN
@@ -99,14 +124,62 @@ END
 $$;
 
 -- 4. Partner onboarding tracks on vendor profiles.
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS partner_type TEXT NOT NULL DEFAULT 'local_vendor';
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS coverage_scope TEXT NOT NULL DEFAULT 'local';
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS default_shipping_tier TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS business_name TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS usdot_number TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mc_number TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS fulfillment_mode TEXT;
-ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS supported_carriers JSONB NOT NULL DEFAULT '[]'::jsonb;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'partner_type' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS partner_type TEXT NOT NULL DEFAULT 'local_vendor';
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'coverage_scope' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS coverage_scope TEXT NOT NULL DEFAULT 'local';
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'default_shipping_tier' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS default_shipping_tier TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'business_name' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS business_name TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'usdot_number' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS usdot_number TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'mc_number' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS mc_number TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'fulfillment_mode' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS fulfillment_mode TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'vendor_profiles'::regclass AND attname = 'supported_carriers' AND NOT attisdropped) THEN
+    ALTER TABLE vendor_profiles ADD COLUMN IF NOT EXISTS supported_carriers JSONB NOT NULL DEFAULT '[]'::jsonb;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN

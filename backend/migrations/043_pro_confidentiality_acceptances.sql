@@ -12,9 +12,27 @@ CREATE TABLE IF NOT EXISTS pro_confidentiality_acceptances (
   PRIMARY KEY (member_id, version, text_sha256)
 );
 
-ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint TEXT;
-ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint_key_id TEXT;
-ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pro_confidentiality_acceptances'::regclass AND attname = 'account_fingerprint' AND NOT attisdropped) THEN
+    ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'pro_confidentiality_acceptances'::regclass AND attname = 'account_fingerprint_key_id' AND NOT attisdropped) THEN
+    ALTER TABLE pro_confidentiality_acceptances ADD COLUMN IF NOT EXISTS account_fingerprint_key_id TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'veripro_members'::regclass AND attname = 'deleted_at' AND NOT attisdropped) THEN
+    ALTER TABLE veripro_members ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_attribute

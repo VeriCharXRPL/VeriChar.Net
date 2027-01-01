@@ -39,8 +39,20 @@ CREATE INDEX IF NOT EXISTS account_contact_codes_contact_idx ON account_contact_
 CREATE INDEX IF NOT EXISTS account_contact_codes_account_idx ON account_contact_codes (account_id) WHERE account_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS account_contact_codes_expiry_idx ON account_contact_codes (expires_at);
 
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
-ALTER TABLE account_security ADD COLUMN IF NOT EXISTS deletion_reason TEXT;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'deleted_at' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'account_security'::regclass AND attname = 'deletion_reason' AND NOT attisdropped) THEN
+    ALTER TABLE account_security ADD COLUMN IF NOT EXISTS deletion_reason TEXT;
+  END IF;
+END
+$guard$;
 
 ALTER TABLE account_security DROP CONSTRAINT IF EXISTS account_security_deletion_check;
 ALTER TABLE account_security ADD CONSTRAINT account_security_deletion_check CHECK (

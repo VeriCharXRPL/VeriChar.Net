@@ -4,13 +4,25 @@
 
 -- HMAC of the normalized contact email (emailLogin.js), so an email sign-in can find the
 -- application without decrypting every row. Reveals nothing without the deployment key.
-ALTER TABLE applications ADD COLUMN IF NOT EXISTS contact_email_hash TEXT
-  CHECK (contact_email_hash IS NULL OR contact_email_hash ~ '^[0-9a-f]{64}$');
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'applications'::regclass AND attname = 'contact_email_hash' AND NOT attisdropped) THEN
+    ALTER TABLE applications ADD COLUMN IF NOT EXISTS contact_email_hash TEXT
+      CHECK (contact_email_hash IS NULL OR contact_email_hash ~ '^[0-9a-f]{64}$');
+  END IF;
+END
+$guard$;
 CREATE INDEX IF NOT EXISTS applications_contact_email_hash_idx
   ON applications (contact_email_hash) WHERE contact_email_hash IS NOT NULL;
 
 -- How a session was opened. Only wallet sessions can publish or edit a public need.
-ALTER TABLE charity_sessions ADD COLUMN IF NOT EXISTS auth_method TEXT NOT NULL DEFAULT 'wallet';
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_sessions'::regclass AND attname = 'auth_method' AND NOT attisdropped) THEN
+    ALTER TABLE charity_sessions ADD COLUMN IF NOT EXISTS auth_method TEXT NOT NULL DEFAULT 'wallet';
+  END IF;
+END
+$guard$;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_sessions'::regclass AND conname = 'charity_sessions_auth_method_check') THEN
     ALTER TABLE charity_sessions ADD CONSTRAINT charity_sessions_auth_method_check
@@ -30,7 +42,13 @@ DO $$ BEGIN
       CHECK (status IN ('draft', 'open', 'withdrawn'));
   END IF;
 END $$;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'published_at' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 
 DO $$ BEGIN
   IF NOT EXISTS (
@@ -44,7 +62,13 @@ DO $$ BEGIN
   END IF;
 END $$;
 -- Which kind of session made the change (wallet signature or email code).
-ALTER TABLE charity_need_events ADD COLUMN IF NOT EXISTS actor_method TEXT NOT NULL DEFAULT 'wallet';
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_events'::regclass AND attname = 'actor_method' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_events ADD COLUMN IF NOT EXISTS actor_method TEXT NOT NULL DEFAULT 'wallet';
+  END IF;
+END
+$guard$;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_need_events'::regclass AND conname = 'charity_need_events_actor_method_check') THEN
     ALTER TABLE charity_need_events ADD CONSTRAINT charity_need_events_actor_method_check

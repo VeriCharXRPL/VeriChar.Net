@@ -19,12 +19,48 @@
 --      action CHECK on Postgres.
 -- Holds no funds, keys, preimages, or personal data.
 
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
-ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
-ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
-ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'shipping_tier' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_needs'::regclass AND attname = 'shipping_cutoff_seconds' AND NOT attisdropped) THEN
+    ALTER TABLE charity_needs ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'shipping_tier' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'donor_gift_requests'::regclass AND attname = 'shipping_cutoff_seconds' AND NOT attisdropped) THEN
+    ALTER TABLE donor_gift_requests ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'shipping_tier' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS shipping_tier TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'charity_need_escrows'::regclass AND attname = 'shipping_cutoff_seconds' AND NOT attisdropped) THEN
+    ALTER TABLE charity_need_escrows ADD COLUMN IF NOT EXISTS shipping_cutoff_seconds INTEGER;
+  END IF;
+END
+$guard$;
 
 DO $$
 DECLARE
@@ -50,12 +86,48 @@ BEGIN
 END
 $$;
 
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delayed_in_transit BOOLEAN NOT NULL DEFAULT false;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_reason TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_tracking_update TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_carrier_note TEXT;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delayed_at TIMESTAMPTZ;
-ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_updated_at TIMESTAMPTZ;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delayed_in_transit' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delayed_in_transit BOOLEAN NOT NULL DEFAULT false;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delay_reason' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_reason TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delay_tracking_update' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_tracking_update TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delay_carrier_note' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_carrier_note TEXT;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delayed_at' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delayed_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'delivery_shipping_tracking'::regclass AND attname = 'delay_updated_at' AND NOT attisdropped) THEN
+    ALTER TABLE delivery_shipping_tracking ADD COLUMN IF NOT EXISTS delay_updated_at TIMESTAMPTZ;
+  END IF;
+END
+$guard$;
 
 DO $$
 BEGIN

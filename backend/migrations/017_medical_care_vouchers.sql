@@ -227,9 +227,15 @@ BEGIN
   END IF;
   RETURN NEW;
 END $fn$;
-DROP TRIGGER IF EXISTS charity_needs_care_template ON charity_needs;
-CREATE TRIGGER charity_needs_care_template BEFORE INSERT OR UPDATE ON charity_needs
-  FOR EACH ROW EXECUTE FUNCTION verichar_care_need_template();
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgrelid = 'charity_needs'::regclass AND tgname = 'charity_needs_care_template') THEN
+    CREATE TRIGGER charity_needs_care_template BEFORE INSERT OR UPDATE ON charity_needs
+      FOR EACH ROW EXECUTE FUNCTION verichar_care_need_template();
+  END IF;
+END
+$guard$;
 
 -- Voucher commitments: c = SHA-256("verichar/care-voucher/v1" 0x00 voucher_id 0x00 r) where r
 -- is a 128-bit secret made in the charity's browser. The plaintext code is never stored.

@@ -7,8 +7,14 @@
 -- (signed_blob) plus its signing public key and signature, so anyone can re-check it with
 -- xamanSignIn.verifySignedMemoBlob(signed_blob, { message: canonical statement, address }).
 -- Keys stay write-once per need and role (009). No funds, no secrets, no fulfillments.
-ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS signed_blob TEXT
-  CHECK (signed_blob ~ '^([0-9A-F]{2})+$' AND length(signed_blob) BETWEEN 80 AND 8192);
+DO $guard$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'need_release_keys'::regclass AND attname = 'signed_blob' AND NOT attisdropped) THEN
+    ALTER TABLE need_release_keys ADD COLUMN IF NOT EXISTS signed_blob TEXT
+      CHECK (signed_blob ~ '^([0-9A-F]{2})+$' AND length(signed_blob) BETWEEN 80 AND 8192);
+  END IF;
+END
+$guard$;
 ALTER TABLE need_release_keys DROP CONSTRAINT IF EXISTS need_release_keys_attestation_check;
 ALTER TABLE need_release_keys ADD CONSTRAINT need_release_keys_attestation_check
   CHECK (attestation IN ('wallet_signature', 'charity_wallet_session', 'xaman_signin_memo'));
