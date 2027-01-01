@@ -564,8 +564,15 @@ test('VeriPro embedded AccountSignIn setup recovers cleanly from 401 session exp
   try {
     let tree = await m.flush(10);
     // Open Proof tab
-    const proofTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Proof')[0];
-    assert.ok(proofTab, 'Proof tab should exist');
+    let proofTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Proof')[0];
+    if (!proofTab) {
+      const menu = m.findAll(tree, (n) => n.props?.accessibilityLabel === 'Open menu')[0];
+      assert.ok(menu, 'Open menu should exist');
+      menu.props.onPress();
+      tree = await m.flush(6);
+      proofTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Proof')[0];
+    }
+    assert.ok(proofTab, 'Proof should exist');
     proofTab.props.onPress();
     tree = await m.flush(10);
 
@@ -608,13 +615,18 @@ test('VeriPro embedded AccountSignIn setup recovers cleanly from 401 session exp
     tree = await m.flush(4);
     const savePassBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Save passcode')[0];
     assert.ok(savePassBtn, 'Save passcode button should exist');
+    const callsBefore = m.control.accountCalls.length;
     savePassBtn.props.onPress();
     tree = await m.flush(10);
+    assert.ok(m.control.accountCalls.slice(callsBefore).includes('passcodeSet'), 'Saving the passcode must reach the server and receive the 401');
 
     // Account session must be cleared and embedded AccountSignIn must return to sign-in contact stage with no loop
     assert.equal(m.storage.get('vc.session'), undefined, 'Expired account session must be cleared from storage');
     const sendCodeBtn = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Send me a code')[0];
     assert.ok(sendCodeBtn, 'Embedded AccountSignIn should return to sign-in contact stage; text: ' + m.textOf(tree).slice(0, 500));
+    assert.equal(m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('New passcode')).length, 0, 'Expired setup must not stay on passcode setup');
+    tree = await m.flush(8);
+    assert.ok(m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Send me a code')[0], 'Recovery must stay on sign-in and not loop back into setup');
 
     // Signing in again works cleanly and closes the embedded gate (onReady)
     const contactInput = m.findAll(tree, (n) => n.type === 'TextInput' && typeof n.props?.accessibilityLabel === 'string' && (n.props.accessibilityLabel.toLowerCase().includes('email') || n.props.accessibilityLabel.toLowerCase().includes('mobile')))[0];
