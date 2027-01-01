@@ -24,18 +24,5 @@
         "9F:E7:27:C4:93:D1:8F:52:1D:28:B2:63:49:48:2E:81:73:2E:F8:C4:79:50:C1:C6:B9:FF:28:A3:E4:44:11:F7"
       ]
     }
-  },
-  {
-    "relation": [
-      "delegate_permission/common.handle_all_urls",
-      "delegate_permission/common.get_login_creds"
-    ],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "net.veripro.app",
-      "sha256_cert_fingerprints": [
-        "9F:E7:27:C4:93:D1:8F:52:1D:28:B2:63:49:48:2E:81:73:2E:F8:C4:79:50:C1:C6:B9:FF:28:A3:E4:44:11:F7"
-      ]
-    }
   }
 ]

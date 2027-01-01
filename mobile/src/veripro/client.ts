@@ -125,6 +125,8 @@ export interface ClientOptions {
   /** VeriChar account session (vcas_...): passcode + 2-step, sent as X-VeriChar-Account-Session on proof start. */
   getAccountToken?: () => string | null;
   timeoutMs?: number;
+  /** Signs a DPoP-style device proof with this phone's P-256 key, binding Xaman sign-in and registration to this phone. */
+  signDeviceProof?: (input: { method: string; path: string; apiOrigin?: string }) => Promise<string>;
 }
 
 export function createVeriProClient(opts: ClientOptions) {
@@ -151,6 +153,16 @@ export function createVeriProClient(opts: ClientOptions) {
     if (method.toUpperCase() === 'POST' && PROOF_START.test(path)) {
       const a = opts.getAccountToken ? opts.getAccountToken() : null;
       if (a && ACCOUNT.test(a)) headers['x-verichar-account-session'] = a;
+    }
+    const m0 = method.toUpperCase();
+    const deviceBound = (m0 === 'POST' && (path === '/v1/veripro/auth/xaman/start' || new RegExp('^/v1/veripro/auth/xaman/' + U + '$', 'i').test(path)))
+      || (m0 === 'POST' && path === '/v1/veripro/members' && !!body && typeof body === 'object' && typeof (body as { walletProofToken?: unknown }).walletProofToken === 'string');
+    if (deviceBound && opts.signDeviceProof) {
+      try {
+        headers['x-verichar-device-proof'] = await opts.signDeviceProof({ method: m0, path, apiOrigin: base });
+      } catch {
+        throw new ApiError(0, 'network');
+      }
     }
     const qs = query && Object.keys(query).length ? '?' + new URLSearchParams(query).toString() : '';
     const ctl = typeof AbortController !== 'undefined' ? new AbortController() : undefined;

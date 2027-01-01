@@ -268,7 +268,7 @@ function mountVeriPro(initialStorage: Record<string, string> = {}) {
 
   const cache = new Map<string, Any>();
   const ctx = vm.createContext({
-    console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Uint8Array, ArrayBuffer, crypto: webcrypto,
+    console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Uint8Array, ArrayBuffer, crypto: webcrypto, btoa, atob,
     fetch: fetchImpl,
     process: { env: { EXPO_PUBLIC_NETWORK: 'testnet', EXPO_PUBLIC_API_BASE_URL: 'https://api.verichar.net', APP_VARIANT: 'veripro', APP_BUILD_PROFILE: 'preview' } },
     setTimeout: (fn: Any, ms: number) => { const t = setTimeout(fn, ms); timers.add(t); return t; },
@@ -636,6 +636,93 @@ test('VeriPro embedded AccountSignIn setup recovers cleanly from 401 session exp
     tree = await m.flush(10);
 
     assert.ok(m.textOf(tree).includes('Signed in. Tap Send proof again.'), 'Fresh sign-in should close embedded gate cleanly; got: ' + m.textOf(tree).slice(0, 500));
+  } finally {
+    m.cleanup();
+  }
+});
+
+test('VeriPro cold start restores the prefilled Register from the saved wallet proof until it expires', async () => {
+  const saved = {
+    address: 'rProvenProWallet11111111111111111',
+    walletProofToken: 'vpwp_test_server_proven_token_1234567890',
+    expiresAt: new Date(Date.now() + 1_200_000).toISOString(),
+  };
+  const m = mountVeriPro({ 'vc.veriproWalletProof': JSON.stringify(saved) });
+  try {
+    let tree = await m.flush(12);
+    const signInTab = m.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign in')[0];
+    signInTab.props.onPress();
+    tree = await m.flush(8);
+    const addressInput = m.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Your Xaman address')[0];
+    assert.ok(addressInput, 'Your Xaman address field should exist');
+    assert.equal(addressInput.props.value, saved.address, 'Cold start should restore the proven wallet');
+    assert.equal(addressInput.props.editable, false, 'Restored proven address should stay read-only');
+    const text = m.textOf(tree).replace(/\s+/g, ' ');
+    assert.ok(text.indexOf('Register') < text.indexOf('Sign in with Xaman'), 'Restored Register should be at the top');
+  } finally {
+    m.cleanup();
+  }
+
+  const expired = mountVeriPro({ 'vc.veriproWalletProof': JSON.stringify({ ...saved, expiresAt: new Date(Date.now() - 1000).toISOString() }) });
+  try {
+    let tree = await expired.flush(12);
+    const signInTab = expired.findAll(tree, (n) => n.type === 'Pressable' && n.props?.accessibilityLabel === 'Sign in')[0];
+    signInTab.props.onPress();
+    tree = await expired.flush(8);
+    const text = expired.textOf(tree).replace(/\s+/g, ' ');
+    assert.ok(text.indexOf('Sign in with Xaman') < text.indexOf('Register'), 'An expired proof should fall back to Xaman sign-in');
+    const addressInput = expired.findAll(tree, (n) => n.type === 'TextInput' && n.props?.accessibilityLabel === 'Your Xaman address')[0];
+    assert.notEqual(addressInput?.props?.value, saved.address, 'An expired proof must not prefill the address');
+    assert.equal(expired.storage.get('vc.veriproWalletProof'), undefined, 'An expired proof should be cleared from SecureStore');
+  } finally {
+    expired.cleanup();
+  }
+});
+
+test('VeriPro signed-out Open jobs shows no Accept button and keeps the trade chips', async () => {
+  const m = mountVeriPro();
+  m.control.jobs = [{
+    needId: '77777777-7777-4777-8777-777777777777',
+    jobTitle: 'Panel fix',
+    tradeCategory: 'electrical',
+    status: 'open',
+    preview: true,
+  }];
+  try {
+    const tree = await m.flush(10);
+    const text = m.textOf(tree);
+    assert.ok(text.includes('Panel fix'), 'signed-out feed still lists open jobs');
+    assert.ok(text.includes('All trades'), 'signed-out feed keeps the existing trade chips');
+    const accepts = m.findAll(tree, (n) => (n.type === 'Pressable' || n.props?.accessibilityRole === 'button') && m.textOf(n).trim() === 'Accept');
+    assert.equal(accepts.length, 0, 'signed-out Open jobs must not show Accept');
+  } finally {
+    m.cleanup();
+  }
+});
+
+test('VeriPro signed-in pro Open jobs hides the All trades chip row', async () => {
+  const m = mountVeriPro({
+    'vc.portalSession': JSON.stringify({
+      token: 'vcs_' + 'b'.repeat(64),
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      address: 'rTestPro1111111111111111111111111',
+      memberId: '22222222-2222-4222-8222-222222222222',
+      memberRole: 'professional',
+      organizationName: 'Apex Electric',
+    }),
+  });
+  m.control.jobs = [{
+    needId: '77777777-7777-4777-8777-777777777777',
+    jobTitle: 'Panel fix',
+    tradeCategory: 'electrical',
+    status: 'open',
+    preview: true,
+  }];
+  try {
+    const tree = await m.flush(10);
+    const text = m.textOf(tree);
+    assert.ok(text.includes('Panel fix') || text.includes('Open jobs'), 'signed-in pro reaches Open jobs');
+    assert.equal(text.includes('All trades'), false, 'signed-in pro must not see All trades');
   } finally {
     m.cleanup();
   }

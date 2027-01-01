@@ -38,6 +38,7 @@ import { createAppLock, renderLockGate } from '../auth/appLock.ts';
 import { subscribeCredentialPrompt } from '../auth/credentialOperation.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import { lockVault } from '../crypto/vault.ts';
+import { deviceKey } from '../crypto/deviceKeyStore.ts';
 import { createVeriProClient, type VeriProMember } from './client.ts';
 import { sessions } from '../state/sessions.ts';
 import { linkedAddress, nextStep } from '../auth/signInSteps.ts';
@@ -86,7 +87,7 @@ function veriproXamanCopy(o: Outcome): string {
 function VeriProHeader() {
   return (
     <View style={st.header}>
-      <View style={st.brand} accessible accessibilityRole="header" accessibilityLabel="VeriPro Job Connector">
+      <View style={st.brand} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
         <Image source={logo} style={st.logo} resizeMode="contain" />
         <View style={st.brandWrap}>
           <Text style={st.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
@@ -141,6 +142,7 @@ export function VeriProApp() {
     config, fetchImpl,
     getSessionToken: () => session?.token ?? null,
     getAccountToken: () => sessions.account()?.token ?? null,
+    signDeviceProof: deviceKey.signProof,
   }), [session]);
   // Shared VeriChar account sign-in (passcode + 2-step) and step-up, as the vendor role: the proof route
   // checks a fresh vendor account session bound to the job's destination (the accepted pro's Xaman account).
@@ -519,7 +521,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
       </View>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
-      <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
+      {session?.memberId && canAcceptJobs(session.memberRole) ? null : <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />}
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body>
         : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
@@ -545,7 +547,7 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
               <Body>{job.scopeSummary}</Body>
               <Text style={st.cardMeta}>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Text>
             </>}
-            <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
+            {session?.memberId ? <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} /> : null}
             {!preview ? <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} /> : null}
           </View>
         );
@@ -896,13 +898,51 @@ function ProofTab({ api, accountApi, session, focusId, onAccount, signInRequest 
   );
 }
 
+const WALLET_PROOF_KEY = 'vc.veriproWalletProof';
+
 function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved }: { api: Api; accountApi: ApiClient; session: SavedSession | null; onSession: (s: SavedSession | null) => Promise<void>; active?: boolean; onPayoutSaved?: () => void }) {
   const [role, setRole] = useState<MemberRole>('professional');
   const [org, setOrg] = useState('');
   const [trade, setTrade] = useState<string>('electrical');
   const [area, setArea] = useState('');
   const [address, setAddress] = useState('');
-  const [provenWallet, setProvenWallet] = useState<{ address: string; walletProofToken: string; expiresAt: string } | null>(null);
+  const [provenWallet, setProvenWalletState] = useState<{ address: string; walletProofToken: string; expiresAt: string } | null>(null);
+  // The proven-wallet registration survives an app restart (SecureStore only) until it expires or is used.
+  const setProvenWallet = (next: { address: string; walletProofToken: string; expiresAt: string } | null) => {
+    setProvenWalletState(next);
+    if (next) void saveItem(WALLET_PROOF_KEY, JSON.stringify(next)).catch(() => undefined);
+    else void deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
+  };
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const raw = await loadItem(WALLET_PROOF_KEY);
+        if (!raw) return;
+        const saved = JSON.parse(raw) as { address?: unknown; walletProofToken?: unknown; expiresAt?: unknown };
+        const valid = typeof saved?.address === 'string' && typeof saved?.walletProofToken === 'string'
+          && typeof saved?.expiresAt === 'string' && Date.parse(saved.expiresAt) > Date.now();
+        if (!valid) { await deleteItem(WALLET_PROOF_KEY).catch(() => undefined); return; }
+        if (alive && !currentSession.current) {
+          setProvenWalletState({ address: saved.address as string, walletProofToken: saved.walletProofToken as string, expiresAt: saved.expiresAt as string });
+          setAddress(saved.address as string);
+        }
+      } catch {
+        await deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
+      }
+    })();
+    return () => { alive = false; };
+    // Runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!provenWallet) return;
+    const left = Date.parse(provenWallet.expiresAt) - Date.now();
+    if (!(left > 0)) { setProvenWallet(null); return; }
+    const timer = setTimeout(() => setProvenWallet(null), Math.min(left, 2_147_000_000));
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provenWallet]);
   const [source, setSource] = useState<string>('state_contractor_license');
   const [recordId, setRecordId] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -1098,10 +1138,11 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
     try {
       const r = await api.register(built.body);
       setMemberId(r.member.id);
+      void deleteItem(WALLET_PROOF_KEY).catch(() => undefined);
       setShownCode(r.emailVerification.testChallengeToken ?? null);
       setRegMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
     } catch (e) {
-      if (e instanceof ApiError && (e.code === 'xaman_expired' || e.code === 'wallet_proof_failed')) {
+      if (e instanceof ApiError && (e.code === 'xaman_expired' || e.code === 'wallet_proof_failed' || e.code === 'device_proof_invalid' || e.code === 'device_proof_required')) {
         setProvenWallet(null);
       }
       setRegMsg({ kind: 'err', text: sayPro(e) });

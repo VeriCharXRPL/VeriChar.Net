@@ -804,6 +804,8 @@ function createApiServer({
     emailSender,
     xamanClient,
     walletProofNonces,
+    deviceProofStore: accountSecurityStore,
+    publicApiOrigin: process.env.PUBLIC_API_ORIGIN || null,
     controlledAddresses,
     network: NETWORK,
     verifyChallenge: verifyVeriProChallenge,
