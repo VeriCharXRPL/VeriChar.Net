@@ -290,7 +290,7 @@ function suite(name, makeStore) {
       assert.ok(refused(stale), JSON.stringify(stale));
       const rv = await call('POST', '/v1/account/contact/reverify', { token: first.token, body: { client: 'mobile' }, device });
       assert.equal(rv.status, 409);
-      assert.deepEqual(rv.body, { error: 'contact_unavailable' });
+      assert.deepEqual(rv.body, { error: 'contact_unavailable', wallet: { id: first.account.id, role: 'charity', address: wallet.classicAddress } });
       const current = await call('GET', '/v1/account/session', { token: first.token, device });
       assert.equal(current.status, 200, JSON.stringify(current.body));
       assert.deepEqual(
@@ -865,6 +865,67 @@ function suite(name, makeStore) {
 
       clock = cap;
       assert.equal((await call('GET', '/v1/account/session', { token: phoneRenewed.token, device })).status, 401);
+    });
+
+    it('installed mobile apps can continue wallet-only reverification without exposing wallets to other callers', async () => {
+      const xrpl = require('xrpl');
+      const partyKeys = require('../src/partyKeys');
+      const wallet = xrpl.Wallet.generate();
+      const signIn = async (w, device = null) => {
+        const ch = await call('POST', '/v1/account/signin/challenge', { body: { role: 'vendor', address: w.classicAddress } });
+        const fin = await call('POST', '/v1/account/signin/finish', { body: { challengeId: ch.body.challengeId, ...partyKeys.signStatement(ch.body.statement, w) }, device });
+        assert.equal(fin.status, 201, JSON.stringify(fin.body));
+        return fin.body;
+      };
+      // The request sent by installed Companion and VeriPro apps.
+      const legacyReverify = async (headers = {}, body = { client: 'mobile' }) => {
+        const res = await fetch(base + '/v1/account/contact/reverify', {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json', 'x-verichar-client': 'companion/0.1', ...headers },
+          body: JSON.stringify(body),
+        });
+        return { status: res.status, body: await res.json() };
+      };
+      const checkHidden = (r, status, body) => {
+        assert.deepEqual(r, { status, body });
+        assert.equal(JSON.stringify(r.body).includes(wallet.classicAddress), false);
+      };
+
+      const mobile = await signIn(wallet);
+      const bearer = { authorization: 'Bearer ' + mobile.token };
+      checkHidden(await legacyReverify(), 401, { error: 'account_session_required' });
+      checkHidden(await legacyReverify({ authorization: 'Bearer vcas_' + '0'.repeat(64) }), 401, { error: 'account_session_required' });
+
+      const legacy = await legacyReverify(bearer);
+      assert.equal(legacy.status, 409, JSON.stringify(legacy.body));
+      assert.deepEqual(legacy.body, {
+        error: 'contact_unavailable',
+        wallet: { id: mobile.account.id, role: 'vendor', address: wallet.classicAddress },
+      });
+
+      checkHidden(await legacyReverify(bearer, {}), 409, { error: 'contact_unavailable' });
+      checkHidden(await legacyReverify({ cookie: 'vc_account_session=' + mobile.token, 'x-verichar-csrf': '1', origin: 'https://verichar.net' }), 409, { error: 'contact_unavailable' });
+      checkHidden(await legacyReverify({ ...bearer, origin: 'https://verichar.net' }), 409, { error: 'contact_unavailable' });
+
+      const otherWallet = xrpl.Wallet.generate();
+      const device = deviceKey();
+      const bound = await signIn(otherWallet, device);
+      const boundHeaders = { authorization: 'Bearer ' + bound.token };
+      const missing = await legacyReverify(boundHeaders);
+      assert.equal(missing.status, 401);
+      assert.equal(missing.body.wallet, undefined);
+      const wrong = await legacyReverify({ ...boundHeaders, 'x-verichar-device-proof': deviceProof(deviceKey(), 'POST', 'https://api.verichar.net/v1/account/contact/reverify', bound.token, clock) });
+      assert.equal(wrong.status, 401);
+      assert.equal(wrong.body.wallet, undefined);
+      const proven = await legacyReverify({ ...boundHeaders, 'x-verichar-device-proof': deviceProof(device, 'POST', 'https://api.verichar.net/v1/account/contact/reverify', bound.token, clock) });
+      assert.deepEqual(proven, { status: 409, body: {
+        error: 'contact_unavailable',
+        wallet: { id: bound.account.id, role: 'vendor', address: otherWallet.classicAddress },
+      } });
+
+      const logout = await call('POST', '/v1/account/session/logout', { token: mobile.token, body: {} });
+      assert.equal(logout.status, 200, JSON.stringify(logout.body));
+      checkHidden(await legacyReverify(bearer), 401, { error: 'account_session_required' });
     });
 
     it('the re-verify code goes only to the stored contact and needs a session', async () => {
