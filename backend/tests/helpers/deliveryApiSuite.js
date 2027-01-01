@@ -143,9 +143,9 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
     return call('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { body });
   }
 
-  async function fundedGift(sequence) {
+  async function fundedGift(sequence, customCondition) {
     const n = await publishNeed();
-    ledger.add(escrowFacts(sequence, {}, n));
+    ledger.add(escrowFacts(sequence, customCondition ? { condition: customCondition } : {}, n));
     const linked = await call('POST', `/v1/deliveries/needs/${n.id}/escrows`, { body: { owner: donor.classicAddress, sequence } });
     assert.equal(linked.status, 201, JSON.stringify(linked.body));
     return { need: n, escrow: linked.body.escrow };
@@ -850,7 +850,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       // A dispute is never blocked by step-up (it only pauses the gift) - checked without sending one.
 
       // Fresh: re-check the passcode on the full session, then confirm.
-      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier })).body.steppedUp, true);
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier, grant: { action: 'delivery_confirm', resourceId: proof.id } })).body.steppedUp, true);
       const s = await decide();
       assert.equal(s.status, 201, JSON.stringify(s.body));
 
@@ -859,7 +859,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const finish = () => call2('POST', `/v1/charity/deliveries/signatures/${s.body.requestId}/finish`, { token: walletToken, body: { requestSecret: s.body.requestSecret, signature: signStatement(s.body.statement, charity.seed) } });
       assert.equal((await finish()).body.error, 'step_up_required');
       clock += 30_000;
-      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(en.body.secret, clock) })).status, 200);
+      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(en.body.secret, clock), grant: { action: 'delivery_confirm', resourceId: proof.id } })).status, 200);
       const done = await finish();
       assert.equal(done.status, 200, JSON.stringify(done.body));
       assert.equal(done.body.proof.status, 'confirmed');
@@ -943,7 +943,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       assert.equal((await proofsFor(g1.id)).length, 0);
 
       // 5a. Valid (passcode path): the vendor page re-checks the passcode after the vault unlock.
-      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier })).body.steppedUp, true);
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier, grant: { action: 'proof_submit', resourceId: g1.id } })).body.steppedUp, true);
       const ok1 = await propose(g1.id);
       assert.equal(ok1.status, 201, JSON.stringify(ok1.body));
       assert.equal((await proofsFor(g1.id)).length, 1);
@@ -957,7 +957,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
 
       // A refused proof (bad evidence) does not burn the check; the next valid one uses it.
       clock += 30_000;
-      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(me.totpSecret, clock) })).status, 200);
+      assert.equal((await asAccount('POST', '/v1/account/2fa/verify', { method: 'totp', code: sec.totpCode(me.totpSecret, clock), grant: { action: 'proof_submit', resourceId: g2.id } })).status, 200);
       const bad = await propose(g2.id, proofBody({ evidence: [] }));
       assert.equal(bad.status, 400);
       // 5b. Valid (2-step code path, e.g. after Face ID / fingerprint opened the vault).
@@ -966,7 +966,7 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       assert.equal((await propose(g3.id)).body.error, 'step_up_required');
 
       // Parallel replay: two proofs racing on ONE check; exactly one is stored.
-      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier })).body.steppedUp, true);
+      assert.equal((await asAccount('POST', '/v1/account/passcode/verify', { authVerifier: me.authVerifier, grant: { action: 'proof_submit', resourceId: g3.id } })).body.steppedUp, true);
       const race = await Promise.all([propose(g3.id), propose(g4.id)]);
       assert.deepEqual(race.map((r) => r.status).sort(), [201, 403], JSON.stringify(race.map((r) => r.body)));
       const lost = race.find((r) => r.status === 403);
@@ -1022,9 +1022,9 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       assert.equal(r.status, 201, JSON.stringify(r.body));
       return r.body.sessionToken || token;
     }
-    async function tap(token, a) {
-      const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', {});
-      const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }) });
+    async function tap(token, a, grant) {
+      const o = await asAccount(token, '/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
+      const v = await asAccount(token, '/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: a.assert({ challenge: o.body.publicKey.challenge }), grant });
       assert.equal(v.status, 200, JSON.stringify(v.body));
       return v.body.sessionToken || token;
     }
@@ -1040,11 +1040,11 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const propose = (escrowId) => post('/v1/deliveries/escrows/' + escrowId + '/proofs', { evidence: evidenceFor(escrowId), deliveredAt: new Date(clock - 3600_000).toISOString(), location: locationBody(clock) }, { 'x-verichar-account-session': vendorAcct });
       clock += 6 * 60_000;
       assert.equal((await propose(e1.id)).body.error, 'step_up_required', 'stale');
-      vendorAcct = await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey, { action: 'proof_submit', resourceId: e1.id });
       const p1 = await propose(e1.id);
       assert.equal(p1.status, 201, JSON.stringify(p1.body));
       assert.equal((await propose(e2.id)).body.error, 'step_up_required', 'the tap was spent on one proof');
-      vendorAcct = await tap(vendorAcct, vendorKey);
+      vendorAcct = await tap(vendorAcct, vendorKey, { action: 'proof_submit', resourceId: e2.id });
       assert.equal((await propose(e2.id)).status, 201, 'a new tap, a new proof');
 
       const charityKey = createSoftAuthenticator({ alg: -257 });
@@ -1053,12 +1053,23 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
       const decide = () => post('/v1/charity/deliveries/' + proof.id + '/decision', { decision: 'confirm', location: locationBody(clock) }, { authorization: 'Bearer ' + walletToken, 'x-verichar-account-session': charityAcct });
       clock += 6 * 60_000;
       assert.equal((await decide()).body.error, 'step_up_required');
-      charityAcct = await tap(charityAcct, charityKey);
+      charityAcct = await tap(charityAcct, charityKey, { action: 'delivery_confirm', resourceId: proof.id });
       const d = await decide();
       assert.equal(d.status, 201, JSON.stringify(d.body));
     } finally {
       await new Promise((resolve) => enforced.close(resolve));
     }
+  });
+
+  let freshActionSequence = 170;
+  require('./passkeyFreshActions').registerFreshActionTests({
+    charity, vendor, xaman, get backend() { return backend; }, ledger, fundedGift, provenProof, evidenceFor,
+    sequence: () => { freshActionSequence += 1; return freshActionSequence; },
+    withdrawNeed: async (id) => {
+      const r = await call('POST', '/v1/charity/needs/' + id + '/withdraw', { token: walletToken, body: {} });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    },
+    now: () => clock, walletToken: () => walletToken, DATA_KEY, codeHash: CODE_HASH,
   });
 
   it('the bundle and countersign hashes match the Tier 2 module (no parallel format)', async () => {

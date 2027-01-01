@@ -293,6 +293,8 @@ Sessions are 30-minute bearer tokens (only their SHA-256 is stored). Other route
 
 **Environment variables** (introduced in the December 2026 hardening pass): `ACCOUNT_SECURITY_ENFORCED`, `SMS_PROVIDER`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (see README "Configuration"). `APPLICATION_DATA_KEY` also keys the account secrets.
 
+The account security enforcement flag ACCOUNT_SECURITY_ENFORCED can only be disabled on non-deployed hosts.
+
 ## Two-tier vendor verification and Mainnet readiness
 
 Two stateless, non-custodial endpoints sit on top of the whitepaper v0.9 release path. Neither one stores data, signs, or accepts a seed, key, preimage, or fulfillment (a body containing any of those fields gets `400 secret_fields_not_accepted`).

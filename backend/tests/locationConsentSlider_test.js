@@ -120,8 +120,8 @@ describe('charity receipt: consent, location check, green slider, step-up unlock
     assert.ok(iConsent > 0 && iConsent < iGeo && iGeo < iStep && iStep < iPos && iPos < iSign, 'order: consent, permission, step-up, live GPS, sign');
     const step = fnSource(charity, 'stepUp');
     assert.match(step, /lockVault\(null, \{ quiet: true \}\)/, 'always a fresh unlock');
-    assert.match(step, /openVault\(how, passcode, \{ serverStepUp: true \}\)/);
-    assert.match(step, /passcodeRecheck\(passcode\)/);
+    assert.match(step, /openVault\(how, passcode, \{ serverStepUp: true, grant \}\)/);
+    assert.match(step, /passcodeRecheck\(passcode, grant\)/);
     assert.match(step, /Face ID or fingerprint/);
   });
 

@@ -14,6 +14,7 @@ import { Body, Button, Check, Choice, Choices, Field, FOOTER_LINE, Note, Recover
 import { say } from '../ui/copy.ts';
 import { sessions } from '../state/sessions.ts';
 import { deriveAuthVerifier, MIN_PASSCODE_LENGTH, newPasscodeVerifier } from '../crypto/vault.ts';
+import { passkeysSupported, signInWithPasskey } from '../auth/passkeys.ts';
 import { newPasscodeProblem, nextStep, parseContact } from '../auth/signInSteps.ts';
 import { usePrivateScreen } from '../platform/privacyScreen.ts';
 import type { CompanionRole } from '../security/scopeGuard.ts';
@@ -173,6 +174,17 @@ export function AccountSignIn({
   };
   useEffect(() => { if (!lockedRef.current && sessions.account()) void run(() => advance()); }, []);
 
+  const passkeyAvailable = passkeysSupported();
+  const signInPasskey = () => run(async () => {
+    const r = await signInWithPasskey(api);
+    if (!r.ok) {
+      setMsg({ kind: 'err', text: r.message });
+      return;
+    }
+    await sessions.set('account', { token: r.token, expiresAt: r.expiresAt });
+    await advance();
+  });
+
   const sendSignInCode = () => run(async () => {
     const c = parseContact(contact);
     if (role === 'donor' && (!c || c.method !== 'email')) return setMsg({ kind: 'err', text: 'Enter your email.' });
@@ -257,6 +269,7 @@ export function AccountSignIn({
               ))}
             </Choices>
           ) : null}
+          {passkeyAvailable ? <Button label="Unlock with passkey" onPress={() => { void signInPasskey(); }} busy={busy} /> : null}
           <Field label={role === 'donor' ? 'Email' : 'Email or mobile number'} value={contact} onChangeText={setContact} autoCapitalize="none" autoCorrect={false} autoComplete="email" keyboardType="email-address" />
           <Button label="Send me a code" onPress={() => { void sendSignInCode(); }} busy={busy} disabled={!contact.trim()} />
           {walletAvailable && walletReverify.pending ? (

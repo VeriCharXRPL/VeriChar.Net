@@ -47,6 +47,7 @@
  */
 
 const { NETWORK, REQUIRE_POST_QUANTUM } = require('./config');
+const { accountGateBypassed, gateUnavailable } = require('./accountSecurityEnforcement');
 const { xamanReturnUrl, validClientField, wantsMobile, wantsVeriProMobile } = require('./mobileReturn');
 const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { randomUUID, randomBytes, createHash, createHmac, hkdfSync, timingSafeEqual } = require('node:crypto');
@@ -174,7 +175,8 @@ function createDonorRoutes({
   }
   /** fresh: the charity's share release also needs a recent step-up (403 step_up_required). */
   async function accountOk(request, response, role, address, { fresh = false } = {}) {
-    if (!accountGate || !accountGate.enforced) return true;
+    if (accountGateBypassed(accountGate)) return true;
+    if (!accountGate || typeof accountGate.requireFullSession !== 'function') return gateUnavailable(sendJson, response);
     return Boolean(await accountGate.requireFullSession(request, response, { role, address, fresh }));
   }
   async function screen(response, input) {
@@ -1577,6 +1579,7 @@ function createDonorRoutes({
     if (release.proof.receiverAddress !== address) return sendJson(response, 409, { error: 'charity_wallet_changed' });
     const statement = partyKeys.charityHalfStatement({ condition: kit.condition, address, half: body.half });
     let stored;
+    let releaseGate = true;
     if (fromPortal) {
       // The charity's browser re-locked the half with its device-bound key; the charity's
       // wallet sign-in (the same wallet that confirmed delivery) attests it.
@@ -1590,7 +1593,11 @@ function createDonorRoutes({
       if (fromAccount && request.headers['x-verichar-account-session'] === undefined) {
         checked = { headers: { ...request.headers, 'x-verichar-account-session': ctx.token }, method: request.method, url: request.url, _vericharOriginalRequest: request };
       }
-      if (!(await accountOk(checked, response, 'charity', address, { fresh: true }))) return undefined;
+      if (!accountGateBypassed(accountGate)) {
+        if (!accountGate || typeof accountGate.requireFullSession !== 'function' || typeof accountGate.consumeStepUp !== 'function') return gateUnavailable(sendJson, response);
+        releaseGate = await accountGate.requireFullSession(checked, response, { role: 'charity', address, fresh: true, grant: { action: 'release_handoff', resourceId: release.proof.id } });
+        if (!releaseGate) return undefined;
+      }
       stored = { ...statement, attestation: fromAccount ? 'charity_account_session' : 'charity_wallet_session' };
     } else {
       const bad = partyKeys.verifyStatement(statement, { publicKey: body.publicKey, signature: body.signature });
@@ -1602,6 +1609,7 @@ function createDonorRoutes({
     // engine release the gift.
     const screenedNeed = screeningGate ? await portalStore.getNeed(kit.needId) : null;
     if (!(await screen(response, { vendorAddress: kit.destination, vendorName: screenedNeed ? screenedNeed.vendorName : null }))) return undefined;
+    if (releaseGate !== true && !(await accountGate.consumeStepUp(response, releaseGate))) return undefined;
     const saved = await donorStore.setCharityHalf(kit.condition, { half: body.half, statement: stored }, now());
     if (saved.conflict) return sendJson(response, 409, { error: saved.conflict });
     if (!saved.existing) {

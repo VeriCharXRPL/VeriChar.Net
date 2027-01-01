@@ -7,7 +7,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { AppLockedContext } from '../screens/LockScreen.tsx';
-import type { ApiClient } from '../api/client.ts';
+import type { ApiClient, StepUpGrant } from '../api/client.ts';
 import { createXamanSession, isTerminalXamanOutcome, outcomeCopy, CHECK_LATER_MAX_ENTRIES, type Outcome, type PendingRequest, type RecoveredSignature, type XamanOwner } from '../auth/xamanSession.ts';
 import { useXamanReturn } from '../auth/useXamanReturn.ts';
 import type { XamanKind } from '../auth/xaman.ts';
@@ -22,7 +22,7 @@ export interface StartInfo { requestId: string; requestSecret: string; signUrl: 
 type Terminal = Exclude<Outcome, { state: 'pending' } | { state: 'step_up' } | { state: 'none' } | { state: 'foreign_link' }> | { state: 'cancelled' } | { state: 'deferred' };
 interface Signer {
   sign(input: { kind: XamanKind; purpose: string; ctx: PendingRequest['ctx']; start: () => Promise<StartInfo>; isActive?: () => boolean; isCancelled?: () => boolean }): Promise<Terminal>;
-  confirmItsYou(): Promise<boolean>;
+  confirmItsYou(grant?: StepUpGrant): Promise<boolean>;
   leaveWalletReverify?(screen: PendingRequest['ctx']['screen']): Promise<RecoveredSignature | null>;
   savedWalletReverify?(screen: PendingRequest['ctx']['screen']): Promise<PendingRequest | null>;
   walletReverifyCanRestart?(requestId?: string): boolean;
@@ -49,6 +49,13 @@ export function recoveredLink(e: RecoveredSignature): string | null {
   if (typeof out?.address === 'string') return out.address;
   return typeof out?.account?.address === 'string' ? out.account.address : null;
 }
+
+const pendingGrant = (rec: PendingRequest | null): StepUpGrant | undefined => {
+  if (!rec?.ctx?.id) return undefined;
+  if (rec.kind === 'decision') return { action: 'delivery_confirm', resourceId: rec.ctx.id };
+  if (rec.kind === 'proof') return { action: 'proof_submit', resourceId: rec.ctx.id };
+  return undefined;
+};
 
 const isWalletReverify = (rec: PendingRequest | null | undefined): boolean =>
   rec?.kind === 'account' && (rec.ctx?.screen === 'xaman-reverify-signin' || rec.ctx?.screen === 'xaman-reverify-settings');
@@ -178,10 +185,11 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
   const [status, setStatus] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [stepUp, setStepUp] = useState(false);
+  const [stepUpGrant, setStepUpGrant] = useState<StepUpGrant | undefined>();
   const waiter = useRef<((t: Terminal) => void) | null>(null);
   const stepWaiter = useRef<((ok: boolean) => void) | null>(null);
 
-  const confirmItsYou = useCallback(() => new Promise<boolean>((resolve) => { stepWaiter.current = resolve; setStepUp(true); }), []);
+  const confirmItsYou = useCallback((grant?: StepUpGrant) => new Promise<boolean>((resolve) => { stepWaiter.current = resolve; setStepUpGrant(grant); setStepUp(true); }), []);
   const finishWith = (t: Terminal) => { setSheet(null); setStatus(null); const w = waiter.current; waiter.current = null; w?.(t); };
 
   const openBootSheet = useCallback(async () => {
@@ -255,9 +263,11 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     }
     if (o.state === 'step_up') {
       setStatus(outcomeCopy(o));
-      const ok = await confirmItsYou();
+      const ok = await confirmItsYou(pendingGrant(await session.load().catch(() => null)));
       if (!ok) return setStatus('Confirm it’s you to finish, or cancel.');
-      return onOutcome(await session.resolvePending('manual'));
+      const retried = await session.resolvePending('manual');
+      if (retried.state === 'step_up') return setStatus(outcomeCopy(retried));
+      return onOutcome(retried);
     }
     finishWith(o);
   }, [session, confirmItsYou]);
@@ -408,7 +418,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
     const current = identityRef.current;
     if (rec.owner && !current.loadIdentity &&
         (rec.owner.accountId !== current.accountId || rec.owner.role !== current.role)) return false;
-    return confirmItsYou();
+    return confirmItsYou(pendingGrant(rec));
   };
   useXamanReturn(session, (o) => { void onOutcome(o); }, identityReady, locked);
 
@@ -592,7 +602,7 @@ export function SignerProvider({ api, accountId, hardware, children, role = null
         }}
       />
       <StepUpSheet
-        visible={stepUp} api={api} accountId={accountId} hardware={hardware}
+        visible={stepUp} api={api} accountId={accountId} hardware={hardware} grant={stepUpGrant}
         onDone={() => { setStepUp(false); stepWaiter.current?.(true); stepWaiter.current = null; }}
         onCancel={() => { setStepUp(false); stepWaiter.current?.(false); stepWaiter.current = null; }}
       />

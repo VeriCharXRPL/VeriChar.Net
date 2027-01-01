@@ -136,9 +136,65 @@ export function passkeysSupported(): boolean {
   try { return isSupported(); } catch { return false; }
 }
 
-export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | { ok: false; message: string }> {
+export type PasskeySignInResult =
+  | { ok: true; token: string; expiresAt: string; status: SecurityStatus }
+  | { ok: false; cancelled?: boolean; message: string };
+
+/**
+ * Signed-out one-tap passkey sign-in (discoverable credential, usernameless).
+ * Creates a full, device-bound session on the server in one prompt.
+ * Never throws on cancel, missing passkey, offline, or 5xx: returns { ok: false, message } so the screen can fall back cleanly.
+ */
+export async function signInWithPasskey(api: ApiClient): Promise<PasskeySignInResult> {
+  if (!passkeysSupported()) {
+    return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  }
+  let options;
+  try {
+    options = await api.passkeySignInOptions();
+  } catch (e) {
+    if (e instanceof ApiError) return { ok: false, message: plain(e.code) };
+    return { ok: false, message: 'Could not confirm with your passkey.' };
+  }
+  const pk = options.publicKey;
+  if (!pk || pk.rpId !== PASSKEY_RP_ID) return { ok: false, message: 'Could not confirm with your passkey.' };
+  let got;
+  try {
+    got = await get({
+      challenge: pk.challenge,
+      rpId: PASSKEY_RP_ID,
+      timeout: pk.timeout,
+      userVerification: 'required',
+    });
+  } catch (e) {
+    const text = e && typeof e === 'object'
+      ? `${String((e as { code?: unknown }).code ?? '')} ${String((e as { message?: unknown }).message ?? '')}`
+      : String(e ?? '');
+    const cancelled = /cancel/i.test(text);
+    const message = cancelled
+      ? 'The passkey prompt was cancelled.'
+      : 'Could not confirm with your passkey.';
+    return { ok: false, cancelled, message: message + promptDiagnostic(e) };
+  }
+  if (!got) return { ok: false, cancelled: true, message: 'The passkey prompt was cancelled.' };
+  try {
+    const verified = await api.passkeySignInVerify(options.challengeId, credentialForServer(got as unknown as Json, 'get'));
+    if (!verified || !verified.signedIn || !verified.token || !verified.expiresAt) {
+      return { ok: false, message: 'Could not confirm with your passkey.' };
+    }
+    return { ok: true, token: verified.token, expiresAt: verified.expiresAt, status: verified };
+  } catch (e) {
+    if (e instanceof ApiError) {
+      if (e.code === 'passkey_signin_failed') return { ok: false, message: 'Could not confirm with your passkey.' };
+      return { ok: false, message: plain(e.code) };
+    }
+    return { ok: false, message: 'Could not confirm with your passkey.' };
+  }
+}
+
+export async function stepUpWithPasskey(api: ApiClient, grant?: import('../api/client.ts').StepUpGrant): Promise<{ ok: true } | { ok: false; message: string }> {
   if (!passkeysSupported()) return { ok: false, message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
-  const options = await api.passkeyStepUpOptions();
+  const options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
   const pk = options.publicKey;
   if (pk.rpId !== PASSKEY_RP_ID) return { ok: false, message: 'Could not confirm with your passkey.' };
   const got = await get({
@@ -149,7 +205,7 @@ export async function stepUpWithPasskey(api: ApiClient): Promise<{ ok: true } | 
     allowCredentials: pk.allowCredentials,
   });
   if (!got) return { ok: false, message: 'The passkey prompt was cancelled. Account & Security is still locked.' };
-  const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got as unknown as Json, 'get'));
+  const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got as unknown as Json, 'get'), false, grant);
   if (!verified.steppedUp) return { ok: false, message: 'Could not confirm with your passkey.' };
   return { ok: true };
 }
@@ -281,13 +337,14 @@ export async function passkeyStepUpAndUnlockVault(
   api: ApiClient,
   record: import('../crypto/shared/keyVault.js').VaultRecord,
   accountId: string,
+  grant?: import('../api/client.ts').StepUpGrant,
 ): Promise<PasskeyOneTapResult> {
   const slots = vaultPasskeySlots(record);
   if (!slots.length) return { ok: false, reason: 'no_passkey_in_vault' };
   if (!passkeysSupported()) return { ok: false, reason: 'unsupported' };
   let options: Awaited<ReturnType<ApiClient['passkeyStepUpOptions']>>;
   try {
-    options = await api.passkeyStepUpOptions();
+    options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
   } catch {
     return { ok: false, reason: 'no_server_passkey' };
   }
@@ -322,10 +379,69 @@ export async function passkeyStepUpAndUnlockVault(
   } catch { return { ok: false, reason: 'failed' }; } finally { Vault.wipe(prfOutput); }
   let steppedUp = false;
   try {
-    const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got, 'get'));
+    const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got, 'get'), false, grant);
     steppedUp = Boolean(verified.steppedUp);
   } catch { steppedUp = false; }
   return { ok: true, payload: opened.payload, dek: opened.dek, steppedUp };
+}
+
+type MobileVaultRecord = import('../crypto/shared/keyVault.js').VaultRecord;
+type MobileVault = { vault: MobileVaultRecord; vaultVersion: number; opened?: { payload: import('../crypto/shared/keyVault.js').VaultPayload; dek: Uint8Array } };
+
+export function isProtectedVault(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 403 && e.code === 'step_up_required'
+    && Boolean((e.body as Json | null)?.vaultUnlock);
+}
+
+/** One user-verified passkey prompt retrieves the withheld vault and, when requested, unlocks it. */
+export async function fetchProtectedVault(
+  api: ApiClient,
+  refused: unknown,
+  accountId: string,
+  decrypt = true,
+  grant: import('../api/client.ts').StepUpGrant | null = { action: 'vault_open' },
+): Promise<{ ok: true; value: MobileVault } | { ok: false; reason: 'cancelled' | 'failed' | 'unsupported'; diagnostic?: string; message: string }> {
+  if (!isProtectedVault(refused)) throw refused;
+  if (!passkeysSupported()) return { ok: false, reason: 'unsupported', message: 'This phone cannot use a passkey. Open Account & Privacy Settings on the website.' };
+  const metadata = (refused as ApiError).body as { vaultUnlock: MobileVaultRecord };
+  const options = await (grant ? api.passkeyStepUpOptions(grant) : api.passkeyStepUpOptions());
+  const pk = options.publicKey;
+  if (pk.rpId !== PASSKEY_RP_ID) return { ok: false, reason: 'failed', message: 'Could not confirm with your passkey.' };
+  const allowed = new Set((pk.allowCredentials ?? []).map((c) => c.id));
+  const slots = decrypt ? vaultPasskeySlots(metadata.vaultUnlock).filter((s) => allowed.has(s.credentialId!)) : [];
+  const evalByCredential: Record<string, { first: string }> = {};
+  for (const s of slots) evalByCredential[s.credentialId!] = { first: s.prfSalt! };
+  const combined = slots.length > 0;
+  let got: Json | null;
+  try {
+    got = (await get({
+      challenge: pk.challenge,
+      rpId: PASSKEY_RP_ID,
+      timeout: pk.timeout,
+      userVerification: 'required',
+      allowCredentials: combined
+        ? (pk.allowCredentials ?? []).filter((c) => slots.some((s) => s.credentialId === c.id))
+        : pk.allowCredentials,
+      ...(combined ? { extensions: { prf: { evalByCredential } } } : {}),
+    })) as unknown as Json | null;
+  } catch (e) {
+    return { ok: false, reason: 'cancelled', diagnostic: promptDiagnostic(e), message: 'The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.' };
+  }
+  if (!got) return { ok: false, reason: 'cancelled', message: 'The passkey prompt was cancelled. Try again, or use your Vault Recovery Kit.' };
+  if (!userVerified(got)) return { ok: false, reason: 'failed', message: 'Could not confirm with your passkey.' };
+  const prfOutput = combined ? prfResultOf(got) : null;
+  if (combined && !prfOutput) return { ok: false, reason: 'unsupported', message: 'Could not confirm with your passkey.' };
+  try {
+    const verified = await api.passkeyStepUpVerify(options.challengeId, credentialForServer(got, 'get'), true, grant ?? undefined);
+    if (!verified.steppedUp || !verified.vault) return { ok: false, reason: 'failed', message: 'Could not confirm with your passkey.' };
+    const value: MobileVault = { vault: verified.vault, vaultVersion: verified.vaultVersion! };
+    if (prfOutput) {
+      const credentialId = typeof got.rawId === 'string' ? got.rawId : String(got.id ?? '');
+      try { value.opened = await Vault.unlockWithPrf(verified.vault, { prfOutput, credentialId, accountId }); }
+      catch { return { ok: false, reason: 'failed', message: 'That passkey could not unlock your vault. Use your Vault Recovery Kit instead.' }; }
+    }
+    return { ok: true, value };
+  } finally { if (prfOutput) Vault.wipe(prfOutput); }
 }
 
 export type PasskeyAlreadyRegistered = {

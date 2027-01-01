@@ -120,9 +120,9 @@ describe('pages: one-tap step-up wiring (account, vendor, charity)', () => {
     it(page + ': the passkey path asks the server for a challenge, taps once, and sends only the assertion', () => {
       const html = read(page);
       const f = fnSource(html, 'passkeyOneTap');
-      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/options', \{\}\)/);
+      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/options', grant \? \{ grant \} : \{\}\)/);
       assert.match(f, /Vault\.passkeyStepUp\(/);
-      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/verify', \{ challengeId: o\.body\.challengeId, credential: r\.assertion \}\)/);
+      assert.match(f, /acctPost\('\/v1\/account\/security\/webauthn\/step-up\/verify', \{ challengeId: o\.body\.challengeId, credential: r\.assertion, \.\.\.\(grant \? \{ grant \} : \{\}\) \}\)/);
       const sent = [...f.matchAll(/acctPost\(([^;]*)\);/g)].map((m) => m[1]);
       assert.equal(sent.length, 2);
       for (const b of sent) assert.doesNotMatch(b, /prf|dek|passcode|authVerifier|payload/i, 'nothing secret is sent');
@@ -132,9 +132,9 @@ describe('pages: one-tap step-up wiring (account, vendor, charity)', () => {
     });
   }
   it('vendor freshVaultUnlock and charity openVault try the one tap first, then the old unlock', () => {
-    assert.match(fnSource(read('vendor.html'), 'freshVaultUnlock'), /how === 'passkey'[\s\S]*passkeyOneTap\(v\.body\.vault\)[\s\S]*Vault\.unlockWithPasskey/);
-    assert.match(fnSource(read('charity.html'), 'openVault'), /serverStepUp && how === 'passkey'[\s\S]*passkeyOneTap\(v\.body\.vault\)[\s\S]*Vault\.unlockWithPasskey/);
-    assert.match(fnSource(read('charity.html'), 'stepUp'), /openVault\(how, passcode, \{ serverStepUp: true \}\)/);
+    assert.match(fnSource(read('vendor.html'), 'freshVaultUnlock'), /how === 'passkey'[\s\S]*passkeyOneTap\(v\.body\.vault, grant\)[\s\S]*Vault\.unlockWithPasskey/);
+    assert.match(fnSource(read('charity.html'), 'openVault'), /serverStepUp && how === 'passkey'[\s\S]*passkeyOneTap\(v\.body\.vault, grant\)[\s\S]*Vault\.unlockWithPasskey/);
+    assert.match(fnSource(read('charity.html'), 'stepUp'), /openVault\(how, passcode, \{ serverStepUp: true, grant \}\)/);
   });
   it('account: adding a passkey registers it with the server from the same create(); no PRF output is sent', () => {
     const js = read('assets/verichar-account.js');

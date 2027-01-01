@@ -110,7 +110,7 @@
     else sessionStorage.removeItem(SESSION_KEY);
   };
 
-  async function api(path, { method = 'GET', body } = {}) {
+  async function api(path, { method = 'GET', body, retried = false } = {}) {
     const headers = { accept: 'application/json' };
     if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) {
@@ -125,8 +125,40 @@
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       if (res.status === 401) { saveSession(null); vaultSession.lock('session_ended'); status = null; render(); }
+      clearTimeout(timer);
+      if (!retried && method !== 'GET' && res.status === 403 && data && data.error === 'passkey_step_up_required'
+          && status && !status.accountSettingsLocked && Vault.passkeySupported()
+          && path.indexOf('/v1/account/security/webauthn/step-up/') !== 0
+          && path.indexOf('/v1/account/security/webauthn/signin/') !== 0) {
+        // The server refused before changing anything. Confirm with the passkey once, then repeat the same request.
+        const confirmed = await confirmAccountPasskey();
+        if (confirmed) return await api(path, { method, body, retried: true });
+      }
       return { ok: res.ok, status: res.status, body: data };
     } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+
+  let accountPasskeyConfirming = null;
+  function confirmAccountPasskey() {
+    if (accountPasskeyConfirming) return accountPasskeyConfirming;
+    accountPasskeyConfirming = (async () => {
+      try {
+        const o = await api('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
+        if (!o.ok || !o.body || !o.body.publicKey) return false;
+        const pk = o.body.publicKey;
+        const got = await navigator.credentials.get({ publicKey: {
+          challenge: b64uBytes(pk.challenge),
+          rpId: pk.rpId,
+          timeout: pk.timeout || 120000,
+          userVerification: 'required',
+          allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
+        } });
+        if (!got) return false;
+        const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.challengeId, credential: Vault.assertionJSON(got) } });
+        return Boolean(v.ok && v.body && v.body.steppedUp === true);
+      } catch { return false; }
+    })().finally(() => { accountPasskeyConfirming = null; });
+    return accountPasskeyConfirming;
   }
   function say(id, kind, text) {
     const el = $(id); if (!el) return;
@@ -260,7 +292,7 @@
     show('#vaultLock', !donorNoVault);
     if (s.vault.present && !vaultSession.isUnlocked()) {
       // Legacy vaults (with a passcode slot) may use the passcode one last time, to migrate only.
-      api('/v1/account/vault').then((vr) => {
+      api('/v1/account/vault?metadata=1').then((vr) => {
         const legacy = Boolean(vr.ok && vr.body && vr.body.vault && hasPasscodeSlot(vr.body.vault));
         show('#vaultLegacyPassRow', legacy); show('#vaultUnlockPass', legacy);
         if (vr.ok && vr.body && vr.body.vault && !hasRecoverySlot(vr.body.vault)) show('#recoveryUnlockBox', false);
@@ -279,13 +311,64 @@
   // contact code -> passcode -> a different 2nd factor -> full session. The server answers the
   // same whether or not an account exists; the passcode and vault never leave this device.
   function pickTab(which) {
+    const p = which === 'passkey';
     const c = which === 'contact';
-    $('#tabContact').setAttribute('aria-selected', String(c)); $('#tabWallet').setAttribute('aria-selected', String(!c));
-    show('#panelContact', c); show('#panelWallet', !c);
+    const w = which === 'wallet';
+    if ($('#tabPasskey')) $('#tabPasskey').setAttribute('aria-selected', String(p));
+    $('#tabContact').setAttribute('aria-selected', String(c));
+    $('#tabWallet').setAttribute('aria-selected', String(w));
+    if ($('#panelPasskey')) show('#panelPasskey', p);
+    show('#panelContact', c);
+    show('#panelWallet', w);
     say('#signinMsg', '', '');
   }
+  if ($('#tabPasskey')) $('#tabPasskey').addEventListener('click', () => pickTab('passkey'));
   $('#tabContact').addEventListener('click', () => pickTab('contact'));
   $('#tabWallet').addEventListener('click', () => pickTab('wallet'));
+  if ($('#tabPasskey')) pickTab(Vault.passkeySupported() ? 'passkey' : 'contact');
+
+  let passkeySignInBusy = false;
+  if ($('#passkeySignInBtn')) {
+    $('#passkeySignInBtn').addEventListener('click', async () => {
+      if (passkeySignInBusy) return undefined;
+      if (!Vault.passkeySupported()) return say('#signinMsg', 'err', ERRORS.passkey_not_supported);
+      passkeySignInBusy = true;
+      $('#passkeySignInBtn').disabled = true;
+      say('#signinMsg', '', '');
+      try {
+        const o = await api('/v1/account/security/webauthn/signin/options', { method: 'POST', body: {} });
+        if (!o.ok || !o.body || !o.body.publicKey) {
+          return say('#signinMsg', 'err', errText(o.body, o.status));
+        }
+        const pk = o.body.publicKey;
+        let credential;
+        try {
+          const got = await navigator.credentials.get({ publicKey: {
+            challenge: b64uBytes(pk.challenge),
+            rpId: pk.rpId || PASSKEY_RP_ID,
+            timeout: pk.timeout || 120000,
+            userVerification: 'required',
+          } });
+          if (!got) { const e = new Error('cancelled'); e.name = 'NotAllowedError'; throw e; }
+          credential = Vault.assertionJSON(got);
+        } catch (e) {
+          return say('#signinMsg', 'err', e && e.name === 'NotAllowedError' ? 'The passkey prompt was cancelled.' : 'Could not confirm with your passkey.');
+        }
+        const v = await api('/v1/account/security/webauthn/signin/verify', { method: 'POST', body: { challengeId: o.body.challengeId, credential } });
+        if (!v.ok || !v.body || v.body.signedIn !== true) {
+          return say('#signinMsg', 'err', v.status === 403 ? 'Could not confirm with your passkey.' : errText(v.body, v.status));
+        }
+        accountPasskeyOk = true;
+        say('#signinMsg', '', '');
+        return await refresh();
+      } catch (e) {
+        return say('#signinMsg', 'err', 'Could not confirm with your passkey.');
+      } finally {
+        passkeySignInBusy = false;
+        $('#passkeySignInBtn').disabled = false;
+      }
+    });
+  }
   let contactChallenge = null;
   // Cloudflare Turnstile bot check for POST /v1/account/contact/start (action account_contact_start).
   // Same widget and site key as the Charity Portal email form. Tokens are single-use, so the
@@ -773,10 +856,26 @@
   // ---------- zero-knowledge key vault ----------
   function lockVault() { vaultSession.lock('manual'); }
   const accountId = () => status.account.id;
-  async function fetchVault() {
-    const r = await api('/v1/account/vault');
+  async function fetchVault(decryptPasskey = false) {
+    const initial = await api('/v1/account/vault');
+    let r;
+    try {
+      r = await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: decryptPasskey, grant: { action: 'vault_open' } });
+    } catch (e) {
+      say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
+      return null;
+    }
     if (!r.ok) { say('#vaultMsg', 'err', errText(r.body, r.status)); return null; }
-    return r.body;
+    return r.opened ? { ...r.body, opened: r.opened } : r.body;
+  }
+  async function protectedVaultRead() {
+    const initial = await api('/v1/account/vault');
+    try {
+      return await Vault.fetchProtectedVault(initial, (path, body) => api(path, { method: 'POST', body }), { rpId: RP_ID, accountId: accountId(), decrypt: false, grant: { action: 'vault_open' } });
+    } catch (e) {
+      say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed));
+      return initial;
+    }
   }
   async function putVaultResult(record, expectedVersion, rotate) {
     return api(rotate ? '/v1/account/vault/rotate' : '/v1/account/vault', { method: 'POST', body: expectedVersion === null ? { record } : { record, expectedVersion } });
@@ -946,7 +1045,7 @@
   async function dropUnsavedKit(unlocked, savedRecord) {
     let stored = savedRecord || null;
     if (!stored) {
-      const fresh = await api('/v1/account/vault');
+      const fresh = await protectedVaultRead();
       if (fresh.ok && fresh.body && fresh.body.vault) stored = fresh.body.vault;
     }
     if (migrate) { migrate.kitKey = null; migrate.kitText = null; migrate.kitId = null; migrate.kitConfirmed = false; }
@@ -969,7 +1068,7 @@
     let saved = await Vault.removePasscodeSlot(unlocked.record, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: baseVersion + 1 });
     let res = await putVaultResult(saved, baseVersion, false);
     if (!res.ok && res.status === 409 && res.body && (res.body.error === 'vault_version_conflict' || res.body.error === 'vault_version_must_increase')) {
-      const fresh = await api('/v1/account/vault');
+      const fresh = await protectedVaultRead();
       if (fresh.ok && fresh.body && fresh.body.vault) {
         const merged = mergeMigrationSlots(fresh.body.vault, unlocked.record);
         saved = await Vault.removePasscodeSlot(merged, { dek: unlocked.dek, payload: unlocked.payload, accountId: accountId(), targetVersion: fresh.body.vaultVersion + 1 });
@@ -1021,9 +1120,9 @@
     return render();
   });
   $('#vaultUnlockPasskey').addEventListener('click', async () => {
-    const v = await fetchVault(); if (!v) return undefined;
+    const v = await fetchVault(true); if (!v) return undefined;
     try {
-      const u = await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
+      const u = v.opened || await Vault.unlockWithPasskey(v.vault, { rpId: RP_ID, accountId: accountId() });
       vaultSession.unlock({ payload: u.payload, dek: u.dek, record: v.vault });
     } catch (e) { return say('#vaultMsg', 'err', (e && e.name === 'NotAllowedError') ? 'The passkey prompt was cancelled.' : (ERRORS[e && e.message] || ERRORS.vault_unlock_failed)); }
     say('#vaultMsg', 'ok', 'Unlocked with your passkey.');
@@ -1174,7 +1273,7 @@
     if (!unlocked) return undefined;
     // During a legacy update, the kit is made only by the update's own Create Vault Recovery Kit button.
     if (hasPasscodeSlot(unlocked.record)) { show('#recoveryKitBtn', false); return undefined; }
-    const onServer = await api('/v1/account/vault');
+    const onServer = await protectedVaultRead();
     if (!onServer.ok || !onServer.body || !onServer.body.vault) return say('#vaultMsg', 'err', errText(onServer.body, onServer.status));
     if (hasRecoverySlot(onServer.body.vault)) { show('#recoveryKitBtn', false); return say('#vaultMsg', 'warn', ERRORS.recovery_kit_exists); }
     say('#vaultMsg', 'warn', 'Generating a 256-bit Vault Recovery Kit on this device…');
@@ -1188,7 +1287,7 @@
     }
     if (!(await putVault(out.record, unlocked.record.vaultVersion, false))) {
       try {
-        const fresh = await api('/v1/account/vault');
+        const fresh = await api('/v1/account/vault?metadata=1');
         if (fresh.ok && fresh.body && fresh.body.vault && hasRecoverySlot(fresh.body.vault)) show('#recoveryKitBtn', false);
       } catch (e) { /* the save error is already shown */ }
       return undefined;

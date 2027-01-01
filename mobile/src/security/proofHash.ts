@@ -131,7 +131,7 @@ function assertLocationBlock(v: unknown): void {
 }
 
 /** Throws ProofError unless the body is safe to send to `method path`. Call on EVERY outbound JSON body. */
-const WEBAUTHN_ROUTES = /^\/v1\/account\/security\/webauthn\/(register|step-up)\/verify$/i;
+const WEBAUTHN_ROUTES = /^\/v1\/account\/security\/webauthn\/(register|step-up|signin)\/verify$/i;
 const WEBAUTHN_RESPONSE_KEYS = new Set(['attestationObject', 'clientDataJSON', 'authenticatorData', 'signature', 'userHandle']);
 
 export function assertSafeOutbound(method: string, path: string, body: unknown): void {

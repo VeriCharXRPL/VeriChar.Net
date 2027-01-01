@@ -82,7 +82,7 @@ for (const [file, id, role] of [['charity.html', 'vc-charity', 'charity'], ['ven
       assert.doesNotMatch(script, /keyProtection: 'device_webauthn'/, 'no new device-only (classical) keys');
       assert.doesNotMatch(script, /(charity|vendor)Device\.setup\(/);
       assert.doesNotMatch(script, /indexedDB|\.setup\(/i, 'no key is ever kept only on the device');
-      assert.match(script, /acctGet\('\/v1\/account\/vault'\)/);
+      assert.match(script, /acctGet\(\('\/v1\/account\/vault\?action='/);
       assert.match(script, /acctGet\('\/v1\/account\/session'\)/);
     });
     it('unlocks with passcode or passkey, keeps it in memory only, and locks at the 30-minute session end', () => {

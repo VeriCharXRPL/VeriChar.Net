@@ -771,7 +771,7 @@
       user: { id: userId ? bytes(userId) : rand(16), name: userName || 'VeriChar key vault', displayName: userName || 'VeriChar key vault' },
       ...(Array.isArray(excludeCredentials) && excludeCredentials.length ? { excludeCredentials: excludeCredentials.map((c) => ({ type: 'public-key', id: unb64u(c.id) })) } : {}),
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required', requireResidentKey: true },
       attestation: 'none',
       timeout: 120000,
       extensions: { prf: { eval: { first: typeof prfSalt === 'string' ? unb64u(prfSalt) : prfSalt } } },
@@ -877,6 +877,57 @@
     return { payload: opened.payload, dek: opened.dek, assertion: assertionJSON(got) };
   }
 
+  /**
+   * The server withheld the vault until a fresh step-up. One user-verified assertion both
+   * records that step-up and, for a passkey unlock, opens the vault returned by the server.
+   */
+  async function fetchProtectedVault(initial, post, { rpId, accountId, decrypt = true, grant = { action: 'vault_open' } } = {}) {
+    if (!initial || initial.status !== 403 || !initial.body || initial.body.error !== 'step_up_required' || !initial.body.vaultUnlock) return initial;
+    const o = await post('/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
+    if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o.ok ? { ok: false, status: 503, body: { error: 'webauthn_unavailable' } } : o;
+    if (!passkeySupported()) throw new Error('passkey_not_supported');
+    const server = o.body.publicKey;
+    const known = new Set((server.allowCredentials || []).map((c) => c.id));
+    const slots = initial.body.vaultUnlock.slots.filter((s) => s.kind === 'webauthn_prf' && (!rpId || s.rpId === rpId) && known.has(s.credentialId));
+    const combined = decrypt && slots.length > 0;
+    const options = combined
+      ? prfAssertionOptions({ rpId: server.rpId || rpId, slots, challenge: server.challenge })
+      : { publicKey: {
+          challenge: unb64u(server.challenge), rpId: server.rpId || rpId, timeout: server.timeout || 120000,
+          userVerification: 'required',
+          allowCredentials: (server.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports })),
+        } };
+    const got = await globalThis.navigator.credentials.get(options);
+    if (!got) throw Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
+    const prfOutput = combined ? prfOutputOf(got) : null;
+    try {
+      const verified = await post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: assertionJSON(got), includeVault: true, grant });
+      if (!verified.ok || !verified.body || verified.body.steppedUp !== true || !verified.body.vault) {
+        return verified.ok ? { ok: false, status: 403, body: { error: 'step_up_required' } } : verified;
+      }
+      const opened = combined
+        ? await unlockWithPrf(verified.body.vault, { prfOutput, credentialId: b64u(new Uint8Array(got.rawId)), accountId })
+        : null;
+      return { ok: true, status: 200, body: verified.body, opened };
+    } finally { if (prfOutput) wipe(prfOutput); }
+  }
+
+  /** Server-only passkey confirmation for retrying an action after its previous check expired. */
+  async function confirmWithPasskey(post, grant) {
+    const o = await post('/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
+    if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return o;
+    const pk = o.body.publicKey;
+    const got = await globalThis.navigator.credentials.get({ publicKey: {
+      challenge: unb64u(pk.challenge), rpId: pk.rpId, timeout: pk.timeout || 120000,
+      userVerification: 'required',
+      allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: unb64u(c.id), transports: c.transports })),
+    } });
+    if (!got) throw Object.assign(new Error('cancelled'), { name: 'NotAllowedError' });
+    if (!(new Uint8Array(got.response.authenticatorData)[32] & 0x04)) throw new Error('user_not_verified');
+    return post('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: assertionJSON(got), ...(grant ? { grant } : {}) });
+  }
+
   return {
     VAULT_VERSION, PBKDF2_ITERATIONS, ARGON2ID_VERSION, ARGON2ID_MEMORY_KIB, ARGON2ID_ITERATIONS, ARGON2ID_PARALLELISM,
     MIN_PASSCODE_LENGTH, LEGACY_MIN_PASSCODE_LENGTH, DEFAULT_IDLE_LOCK_MS,
@@ -886,6 +937,6 @@
     generateRecoveryKey, parseRecoveryKey, addRecoverySlot, unlockWithRecoveryKey, removeRecoverySlot, formatRecoveryKitText,
     wipePayload, createMemoryVaultSession,
     assertServerSafe, prfCreationOptions, prfAssertionOptions, prfOutputOf, passkeySupported, registerPasskey,
-    unlockWithPasskey, wipe, registrationJSON, assertionJSON, passkeyStepUp, assertWebAuthnSafe,
+    unlockWithPasskey, fetchProtectedVault, confirmWithPasskey, wipe, registrationJSON, assertionJSON, passkeyStepUp, assertWebAuthnSafe,
   };
 }));

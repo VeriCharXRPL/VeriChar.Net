@@ -863,7 +863,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 <!-- The release kit and the key vault run on your device: your release key stays encrypted in your account vault and the payout opens here once the charity confirms. Sources: backend/src/releaseKit.js, backend/src/keyVault.js. -->
 <script src="/assets/verichar-pq.js" integrity="sha384-6V5v3FLb6SGjO6N2Q6iySuKHOk5pCvdbfVS1HwedBOt1kWx3zozjRfv6YMXcN6Gt"></script>
 <script src="/assets/verichar-release-kit.js" integrity="sha384-6NPPaVoGD/0/+zqnXOah2wIEc+w7Op+RXmDl25vdgdqpgnT860vdrDsLELQ8esPY"></script>
-<script src="/assets/verichar-key-vault.js" integrity="sha384-JHtkIwkL2qHzagE9/zswP95+SOdaNSh32M2cVeHA5mIF4ziOlp2atBqycwDV95M+"></script>
+<script src="/assets/verichar-key-vault.js" integrity="sha384-1dLVtpQjfsCP8YydOAA1kGs4tkZY+fSn5pkfyQ/MIPlN9Mh47H+peVr87IPJ+IcP"></script>
 <script src="/assets/verichar-xaman-watch.js" integrity="sha384-NALNz45KGy2VAWA3N2/khxxB862RK/IFF5ziywkr4iCEu2tgcUx5zI2DePoVLd5y"></script>
 <script src="/assets/verichar-safe-url.js" integrity="sha384-prw8Cfe2h7JV3z68O5LAiDUyTy/w2yj93gqiMExPqE18cGjNn7XklWYC8R6Vvyre"></script>
 <script id="vc-vendor">
@@ -1222,7 +1222,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       $('#vaultForm').addEventListener('submit', (ev) => { ev.preventDefault(); unlockVault('passcode'); });
       if ($('#vaultPasskey')) $('#vaultPasskey').addEventListener('click', () => unlockVault('passkey'));
       if ($('#vaultRecoveryBtn')) $('#vaultRecoveryBtn').addEventListener('click', () => unlockVault('recovery'));
-      acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault) && $('#vaultLegacyPass')) $('#vaultLegacyPass').hidden = false; }).catch(() => undefined);
+      acctGet('/v1/account/vault?metadata=1').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault) && $('#vaultLegacyPass')) $('#vaultLegacyPass').hidden = false; }).catch(() => undefined);
       clearTimeout(vaultLockTimer);
       vaultLockTimer = setTimeout(() => { vaultNote = VAULT_ENDED; renderVault(); }, Math.max(0, Date.parse(s.expiresAt) - Date.now()));
       return st;
@@ -1242,14 +1242,12 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const passcode = how === 'passcode' && $('#vaultPass') ? $('#vaultPass').value : '';
     if (how === 'passcode' && !passcode) return say('err', 'Enter your passcode.');
     say('warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint…' : 'Unlocking on this device…');
-    const v = await acctGet('/v1/account/vault');
-    if (!v.ok || !v.body || !v.body.vault) {
-      if ($('#vaultPass')) $('#vaultPass').value = '';
-      return say('err', v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status));
-    }
+    let v = await acctGet('/v1/account/vault');
     let opened;
     try {
-      opened = how === 'passkey'
+      v = await Vault.fetchProtectedVault(v, acctPost, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, decrypt: how === 'passkey', grant: { action: 'vault_open' } });
+      if (!v.ok || !v.body || !v.body.vault) return say('err', v.status === 401 ? VAULT_ENDED : errorText(v.body, v.status));
+      opened = v.opened ? v.opened : how === 'passkey'
         ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
         : how === 'recovery'
         ? await Vault.unlockWithRecoveryKey(v.body.vault, recoveryKeyInput(), { accountId: vaultInfo.account.id })
@@ -1274,7 +1272,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
   /** The vault's current PUBLIC release key, to register (no unlock needed; nothing secret). */
   async function vaultPublicKey() {
-    const v = await acctGet('/v1/account/vault');
+    const v = await acctGet('/v1/account/vault?metadata=1');
     const pk = v.ok && v.body && v.body.vault && v.body.vault.publicKeys;
     return pk ? { keyId: pk.keyId, publicKeyJwk: pk.p256, mlKemPublicKey: pk.mlKem768 } : null;
   }
@@ -1806,12 +1804,12 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 
   /** Server-side re-check of the passcode (same as charity.html): only the HKDF authVerifier is sent. Returns null or a message. */
-  async function passcodeRecheck(passcode) {
+  async function passcodeRecheck(passcode, grant) {
     const k = await acctGet('/v1/account/passcode/kdf');
     if (!k.ok || !k.body || !k.body.kdf) return errorText(k.body, k.status);
     let authVerifier;
     try { ({ authVerifier } = await Vault.deriveSecrets(passcode, k.body.kdf)); } catch (e) { return 'That passcode did not open your vault. Try again.'; }
-    const r = await acctPost('/v1/account/passcode/verify', { authVerifier });
+    const r = await acctPost('/v1/account/passcode/verify', { authVerifier, ...(grant ? { grant } : {}) });
     return r.ok ? null : errorText(r.body, r.status);
   }
   /** Is this session's step-up still fresh (and unspent)? Older APIs don't report it: treat as fresh. */
@@ -1826,8 +1824,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
    * output, never anything biometric (BIPA). Returns { opened, steppedUp }, or null when this account has no
    * passkey registered with VeriChar (or the server check is unavailable): the old unlock + re-check path.
    */
-  async function passkeyOneTap(vault) {
-    const o = await acctPost('/v1/account/security/webauthn/step-up/options', {});
+  async function passkeyOneTap(vault, grant) {
+    const o = await acctPost('/v1/account/security/webauthn/step-up/options', grant ? { grant } : {});
     if (!o.ok || !o.body || !o.body.publicKey || !o.body.challengeId) return null;
     let r;
     try {
@@ -1836,7 +1834,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       if (e && e.message === 'no_server_passkey') return null;
       throw e;
     }
-    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion });
+    const ok = await acctPost('/v1/account/security/webauthn/step-up/verify', { challengeId: o.body.challengeId, credential: r.assertion, ...(grant ? { grant } : {}) });
     return { opened: { payload: r.payload, dek: r.dek }, steppedUp: Boolean(ok.ok && ok.body && ok.body.steppedUp) };
   }
   /**
@@ -1844,11 +1842,12 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
    * Face ID / fingerprint opened the vault, and when the API answers step_up_required (each proof
    * spends one check). Resolves true when done.
    */
-  function reCheck(box, why) {
+  function reCheck(box, why, grant) {
     return new Promise((resolve) => {
       const sf = (vaultInfo && vaultInfo.secondFactor) || {};
       const methods = [sf.totp && ['totp', 'Authenticator app'], sf.email && ['email', 'Email code'], sf.sms && ['sms', 'Text message code'], ['recovery', 'Recovery code']].filter(Boolean);
       box.innerHTML = '<div class="msg warn"><form data-reform novalidate><b>' + esc(why || 'Confirm it’s you again.') + '</b>'
+        + (Vault.passkeySupported() ? '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-repasskey>Use Face ID or fingerprint</button></div>' : '')
         + '<label class="f" style="margin-top:8px">Your VeriChar passcode<input type="password" data-repass autocomplete="current-password"></label>'
         + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="submit">Continue with passcode</button><button class="btn sm" type="button" data-recancel>Cancel</button></div>'
         + '<details style="margin-top:8px"><summary class="note" style="cursor:pointer;min-height:44px;display:inline-flex;align-items:center">Use a 2-step code instead</summary>'
@@ -1865,11 +1864,24 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         const p = q('[data-repass]').value;
         if (!p) return showMsg(msg, 'err', 'Enter your passcode.');
         showMsg(msg, 'warn', 'Checking…');
-        const problem = await passcodeRecheck(p);
+        const problem = await passcodeRecheck(p, grant);
         q('[data-repass]').value = '';
         return problem ? showMsg(msg, 'err', problem) : finish(true);
       });
       q('[data-recancel]').addEventListener('click', () => finish(false));
+      const passkeyButton = q('[data-repasskey]');
+      if (passkeyButton) passkeyButton.addEventListener('click', async () => {
+        if (done || passkeyButton.disabled) return;
+        passkeyButton.disabled = true;
+        try {
+          const r = await Vault.confirmWithPasskey(acctPost, grant);
+          if (done) return;
+          if (r && r.ok && r.body && r.body.steppedUp === true) return finish(true);
+          showMsg(msg, 'err', r && r.body ? errorText(r.body, r.status) : 'Could not confirm with your passkey.');
+        } catch (e) {
+          if (!done) showMsg(msg, 'err', e && e.name === 'NotAllowedError' ? 'Face ID / fingerprint was cancelled. Try again, or use your Vault Recovery Kit.' : 'Could not confirm with your passkey.');
+        } finally { passkeyButton.disabled = false; }
+      });
       q('[data-resend]').addEventListener('click', async () => {
         const method = q('[data-remethod]').value;
         if (method !== 'email' && method !== 'sms') return showMsg(msg, 'warn', 'Open your authenticator app, or use a recovery code.');
@@ -1883,7 +1895,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         const body = { method, code: q('[data-recode]').value.trim() };
         if (!body.code) return showMsg(msg, 'err', 'Enter the code.');
         if (method === 'email' || method === 'sms') body.challengeId = challengeId;
-        const r = await acctPost('/v1/account/2fa/verify', body);
+        const r = await acctPost('/v1/account/2fa/verify', { ...body, ...(grant ? { grant } : {}) });
         if (!r.ok) return showMsg(msg, 'err', errorText(r.body, r.status));
         return finish(true);
       });
@@ -1895,10 +1907,11 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   // vault passcode). The vault is locked first, so an earlier unlock is never reused. VeriChar
   // also records a fresh server-side check (passcode, or a 2-step code after Face ID /
   // fingerprint); the API spends it on this one proof (single use), so it never covers another.
-  function freshVaultUnlock() {
+  function freshVaultUnlock(escrowId) {
     return new Promise((resolve) => {
       (async () => {
         const box = $('#proofStep');
+        const grant = { action: 'proof_submit', resourceId: escrowId };
         const st = await vaultState();
         if (st !== 'locked' && st !== 'open') {
           showMsg($('#proofMsg'), 'warn', 'Set up your passcode and key vault in Account & Privacy Settings first, then send the proof.');
@@ -1913,7 +1926,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
           + '<div class="btns" style="margin-top:8px"><button class="btn sm gold" type="button" data-pfpasskey>Use Face ID or fingerprint</button><button class="btn sm" type="button" data-pfcancel>Cancel</button></div>'
           + '<div data-pfmsg aria-live="polite"></div></form></div>';
         const pass = box.querySelector('[data-pfpass]');
-        acctGet('/v1/account/vault').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault)) { const lg = box.querySelector('[data-pflegacy]'); if (lg) lg.hidden = false; } }).catch(() => undefined);
+        acctGet('/v1/account/vault?metadata=1').then((vr) => { if (vr.ok && vr.body && vr.body.vault && Vault.hasPasscodeSlot(vr.body.vault)) { const lg = box.querySelector('[data-pflegacy]'); if (lg) lg.hidden = false; } }).catch(() => undefined);
         const msg = box.querySelector('[data-pfmsg]');
         let done = false;
         const finish = (ok) => { if (done) return; done = true; pass.value = ''; box.innerHTML = ''; resolve(ok); };
@@ -1925,14 +1938,15 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
           if (how === 'recovery') { const rk = box.querySelector('[data-pfrecovery]'); if ($('#vaultRecovery')) $('#vaultRecovery').value = rk ? rk.value : ''; else pendingRecoveryKey = rk ? rk.value : ''; }
           showMsg(msg, 'warn', how === 'passkey' ? 'Waiting for Face ID or fingerprint\u2026' : 'Checking\u2026');
           const s = accountSessionInfo();
-          const v = await acctGet('/v1/account/vault');
+          let v = await acctGet(('/v1/account/vault?action=' + encodeURIComponent(grant.action) + (grant.resourceId ? '&resourceId=' + encodeURIComponent(grant.resourceId) : '')));
           pass.value = '';
-          if (!s || !v.ok || !v.body || !v.body.vault) return showMsg(msg, 'err', v.status === 401 || !s ? VAULT_ENDED : errorText(v.body, v.status));
           let opened;
-          try {
-            // A passkey registered with VeriChar: one tap opens the vault AND records the server step-up.
-            const tap = how === 'passkey' ? await passkeyOneTap(v.body.vault) : null;
-            opened = tap ? tap.opened : how === 'passkey'
+        try {
+          if (s) v = await Vault.fetchProtectedVault(v, acctPost, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id, decrypt: how === 'passkey', grant });
+          if (!s || !v.ok || !v.body || !v.body.vault) return showMsg(msg, 'err', v.status === 401 || !s ? VAULT_ENDED : errorText(v.body, v.status));
+          // A passkey registered with VeriChar: one tap opens the vault AND records the server step-up.
+          const tap = v.opened ? { opened: v.opened } : how === 'passkey' ? await passkeyOneTap(v.body.vault, grant) : null;
+          opened = tap ? tap.opened : how === 'passkey'
               ? await Vault.unlockWithPasskey(v.body.vault, { rpId: PASSKEY_RP_ID, accountId: vaultInfo.account.id })
               : how === 'recovery'
               ? await Vault.unlockWithRecoveryKey(v.body.vault, recoveryKeyInput(), { accountId: vaultInfo.account.id })
@@ -1949,13 +1963,13 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
           vaultLockTimer = setTimeout(() => lockVault(VAULT_ENDED), Math.max(0, Date.parse(s.expiresAt) - Date.now()));
           if (how === 'passcode') {
             // The same passcode, re-checked on the server (only its HKDF authVerifier is sent).
-            const again = await passcodeRecheck(passcode);
+            const again = await passcodeRecheck(passcode, grant);
             if (again) return showMsg(msg, 'err', again);
           } else if (!(await stepUpFresh())) {
             // Face ID / fingerprint stays on this device (BIPA): VeriChar also needs a fresh check.
             done = true;
             pass.value = '';
-            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.');
+            const ok = await reCheck(box, 'Face ID / fingerprint worked. One more step: your passcode or a 2-step code.', grant);
             box.innerHTML = '';
             resolve(ok);
             return undefined;
@@ -1981,7 +1995,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     const missingDrop = dropoffMissing();
     if (missingDrop.length) return showMsg($('#proofMsg'), 'err', 'Before sending: ' + missingDrop.join(', ') + '.');
     if ((await geoPermission()) === 'denied') { liveGps = null; renderDropoff(); return showMsg($('#proofMsg'), 'err', GEO_ERRORS.geo_denied); }
-    if (!(await freshVaultUnlock())) return showMsg($('#proofMsg'), 'warn', 'Not sent: confirm it’s you with your fingerprint or passcode first.');
+    if (!(await freshVaultUnlock(gift.escrow && gift.escrow.id))) return showMsg($('#proofMsg'), 'warn', 'Not sent: confirm it’s you with your fingerprint or passcode first.');
     $('#signProof').disabled = true;
     // Delivery details (where, when, notes, live location, photo details, consent) become one
     // more record whose fingerprint joins the evidence. The API also gets the location block it
@@ -2004,7 +2018,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     // The API spends one fresh check per proof (single use). If it was stale or already spent,
     // re-check once and send again; never more than one retry.
     if (!r.ok && r.body && r.body.error === 'step_up_required') {
-      if (await reCheck($('#proofStep'), ERRORS.step_up_required)) r = await sendProof();
+      if (await reCheck($('#proofStep'), ERRORS.step_up_required, { action: 'proof_submit', resourceId: gift.escrow.id })) r = await sendProof();
     }
     renderDropoff();
     if (!r.ok) return showMsg($('#proofMsg'), 'err', errorText(r.body, r.status));

@@ -156,6 +156,7 @@ function createAccountSecurityRoutes({
   sendJson,
   readBody,
   store,
+  charityPortalStore = null,
   applicationDataKey = null,
   previousApplicationDataKey,
   emailSender = null,
@@ -177,6 +178,7 @@ function createAccountSecurityRoutes({
   // Verified charity / vendor applications: an email-first account gets the wallet already stored
   // on its verified application once its session is full (verifiedWalletResolver.js).
   applicationStore = null,
+  deliveryStore = null,
   resolveApplication = null,
   controlledAddresses = new Set(),
 }) {
@@ -504,6 +506,7 @@ function createAccountSecurityRoutes({
     return ctx;
   }
   function linkStepUpFresh(ctx) {
+    if (ctx.session.passkeySignIn) return actionStepUpFresh(ctx.session);
     if (stepUpFresh(ctx.session)) return true;
     if (!donorLinkSessionOk(ctx) || ctx.account.role !== 'donor' || secondFactorEnabled(ctx.account)) return false;
     const at = ctx.session.steppedUpAt ? Date.parse(ctx.session.steppedUpAt) : NaN;
@@ -514,7 +517,57 @@ function createAccountSecurityRoutes({
    * For other route modules: a FULL session (passcode + second factor) for exactly this role
    * and address, from X-VeriChar-Account-Session header or HttpOnly session cookie. Returns ctx, or null after answering.
    */
-  async function requireFullSession(request, response, { role, address, fresh = false }) {
+  function parseGrant(body, ctx) {
+    if (body.grant === undefined) return { ok: true, grant: null };
+    const g = body.grant;
+    if (!g || typeof g !== 'object' || Array.isArray(g) || !onlyFields(g, ['action', 'resourceId'])) return { ok: false };
+    const accountId = String(ctx.account.id).toLowerCase();
+    if (g.action === 'vault_open') {
+      if (g.resourceId != null && (typeof g.resourceId !== 'string' || g.resourceId.toLowerCase() !== accountId)) return { ok: false };
+      return { ok: true, grant: { action: 'vault_open', resourceId: accountId } };
+    }
+    if (!['delivery_confirm', 'proof_submit', 'release_handoff'].includes(g.action)
+        || typeof g.resourceId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(g.resourceId)) return { ok: false };
+    return { ok: true, grant: { action: g.action, resourceId: g.resourceId.toLowerCase() } };
+  }
+  async function grantOwnedByAccount(grant, ctx, response) {
+    if (!grant || grant.action === 'vault_open') return true;
+    if (!deliveryStore || typeof deliveryStore.getProof !== 'function' || typeof deliveryStore.getEscrow !== 'function') {
+      err(response, 'account_security_unavailable', 503);
+      return false;
+    }
+    const { role, address } = ctx.account;
+    let owner = null;
+    let expectedRole = null;
+    if (UUID_RE.test(grant.resourceId)) {
+      if (grant.action === 'proof_submit') {
+        const escrow = await deliveryStore.getEscrow(grant.resourceId);
+        owner = escrow && escrow.destination;
+        expectedRole = 'vendor';
+      } else {
+        const proof = await deliveryStore.getProof(grant.resourceId);
+        owner = proof && proof.receiverAddress;
+        expectedRole = 'charity';
+      }
+    }
+    if (!address || !owner || role !== expectedRole || owner !== address) {
+      err(response, 'account_mismatch', 403);
+      return false;
+    }
+    return true;
+  }
+  // Passcode and 2-step checks never mint or rebind a grant on a passkey sign-in session.
+  function fallbackGrant(ctx, bound) {
+    return ctx.session.passkeySignIn ? (ctx.session.stepUpGrant || null) : bound.grant;
+  }
+  function grantMatches(session, wanted) {
+    const g = session.stepUpGrant;
+    if (!g || !wanted || g.resourceId !== String(wanted.resourceId).toLowerCase()) return false;
+    if (wanted.action === 'release_handoff') return g.action === 'release_handoff' || (g.action === 'delivery_confirm' && g.phase === 'release');
+    return g.action === wanted.action && g.phase !== 'release';
+  }
+
+  async function requireFullSession(request, response, { role, address, fresh = false, grant = null }) {
     const ext = extractToken(request, 'x-verichar-account-session');
     if (ext.csrfFailed) { err(response, 'csrf_check_failed', 403); return null; }
     const ctx = await loadSession(ext.token, request, { viaCookie: ext.viaCookie });
@@ -523,7 +576,19 @@ function createAccountSecurityRoutes({
     if (!ctx.session.passcodeOk || !ctx.session.secondFactorOk) { err(response, 'second_factor_required', 403); return null; }
     if (!ctx.account.address) { err(response, 'wallet_link_required', 403, { note: 'Link your account first (Account & Privacy Settings).' }); return null; }
     if (ctx.account.role !== role || ctx.account.address !== address) { err(response, 'account_mismatch', 403, { expectedRole: role }); return null; }
-    if (fresh && !stepUpFresh(ctx.session)) {
+    if (fresh && grant) {
+      if (!actionStepUpFresh(ctx.session) || !grantMatches(ctx.session, grant)) {
+        err(response, 'step_up_required', 403, {
+          maxAgeSeconds: STEP_UP_TTL_MS / 1000,
+          grant: { action: grant.action, resourceId: String(grant.resourceId).toLowerCase() },
+          note: 'Slide to confirm, unlock this device, and re-check your passcode or 2-step code, then try again.',
+        });
+        return null;
+      }
+      ctx.requiredGrant = { action: grant.action, resourceId: String(grant.resourceId).toLowerCase() };
+      return ctx;
+    }
+    if (fresh && (!actionStepUpFresh(ctx.session) || ctx.session.stepUpGrant)) {
       err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Slide to confirm, unlock this device, and re-check your passcode or 2-step code, then try again.' });
       return null;
     }
@@ -551,9 +616,13 @@ function createAccountSecurityRoutes({
    * wins (compare-and-clear on steppedUpAt); a replay, a parallel request, or a check older than
    * STEP_UP_TTL_MS gets 403 step_up_required. Returns true, or false after answering.
    */
-  async function consumeStepUp(response, ctx) {
+  async function consumeStepUp(response, ctx, { retainForRelease = false } = {}) {
     const at = ctx && ctx.session ? ctx.session.steppedUpAt : null;
-    if (!at || !stepUpFresh(ctx.session) || !(await store.consumeStepUp(ctx.tokenHash, at))) {
+    const g = ctx && ctx.session ? ctx.session.stepUpGrant || null : null;
+    const next = retainForRelease && g && g.action === 'delivery_confirm' ? { ...g, phase: 'release' } : null;
+    if (!at || !actionStepUpFresh(ctx.session)
+        || (ctx.requiredGrant && !grantMatches(ctx.session, ctx.requiredGrant))
+        || !(await store.consumeStepUp(ctx.tokenHash, at, g, next))) {
       err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, singleUse: true, note: 'Each delivery proof needs its own check: unlock with Face ID / fingerprint or your passcode, re-check your passcode or 2-step code, then try again.' });
       return false;
     }
@@ -587,6 +656,11 @@ function createAccountSecurityRoutes({
     } else if (passkeyStepUpFresh(ctx.session) || settingsFallbackFresh(ctx.session)) return true;
     err(response, 'passkey_step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Confirm with your passkey, or with your passcode and a 2-step code, to open account settings.' });
     return false;
+  }
+
+  // A session created by passkey sign-in needs a separate user-verified passkey assertion.
+  function actionStepUpFresh(session) {
+    return stepUpFresh(session) && (!session.passkeySignIn || passkeyStepUpFresh(session));
   }
 
   /** A full session that proved the passcode or a second factor within STEP_UP_TTL_MS. */
@@ -834,6 +908,7 @@ function createAccountSecurityRoutes({
       secondFactorOk: patch.secondFactorOk !== undefined ? patch.secondFactorOk : ctx.session.secondFactorOk,
       steppedUpAt: patch.steppedUpAt !== undefined ? patch.steppedUpAt : ctx.session.steppedUpAt,
       passkeySteppedUpAt: patch.passkeySteppedUpAt !== undefined ? patch.passkeySteppedUpAt : ctx.session.passkeySteppedUpAt,
+      stepUpGrant: patch.stepUpGrant !== undefined ? patch.stepUpGrant : patch.steppedUpAt !== undefined ? null : (ctx.session.stepUpGrant || null),
       settingsPasscodeAt: patch.settingsPasscodeAt !== undefined ? patch.settingsPasscodeAt : ctx.session.settingsPasscodeAt,
       settingsSecondAt: patch.settingsSecondAt !== undefined ? patch.settingsSecondAt : ctx.session.settingsSecondAt,
     };
@@ -881,6 +956,7 @@ function createAccountSecurityRoutes({
       tokenHash,
       familyId: reverifiedFamily || familyId,
       accountId: ctx.account.id,
+      passkeySignIn: !reverified && Boolean(ctx.session.passkeySignIn),
       passcodeOk: initial.passcodeOk,
       secondFactorOk: initial.secondFactorOk,
       deviceJkt: boundJkt,
@@ -1402,7 +1478,7 @@ function createAccountSecurityRoutes({
     const a = ctx.account;
     if (!CONTACT_ROLES.includes(a.role)) return err(response, 'invalid_role');
     if (a.contactHash) return err(response, 'contact_already_attached', 409);
-    if (!stepUpFresh(ctx.session)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+    if (!stepUpFresh(ctx.session) || ctx.session.stepUpGrant) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
     const c = readContact(body, response); if (!c) return;
     const { method, destination } = c;
     let keys; try { keys = hashKeys(); } catch (e) { return err(response, e.code, e.status); }
@@ -1455,6 +1531,7 @@ function createAccountSecurityRoutes({
       throw error;
     }
     if (!out) return err(response, 'account_session_required', 401);
+    await revokeBridgedCharitySessions({ accountId: a.id, deleted: true }, nowMs);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
     await stopPush('account', a.id, 'account_deleted');
     clearSessionCookie(request, response);
@@ -1480,7 +1557,7 @@ function createAccountSecurityRoutes({
     if (body.returnPortal === 'enterprise' && a.role !== 'enterprise') return err(response, 'invalid_return_portal');
     if (body.returnPortal === 'donate' && a.role !== 'donor') return err(response, 'invalid_return_portal');
     if (a.address) return err(response, 'already_linked', 409);
-    if (!linkStepUpFresh(ctx)) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
+    if (!linkStepUpFresh(ctx) || ctx.session.stepUpGrant) return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
     if (!limiter.hit('link:' + a.id, 5).allowed) return err(response, 'rate_limited', 429);
     if (!discover && await store.getAccount(a.role, address)) return err(response, 'address_unavailable', 409);
     const nowMs = now();
@@ -1712,7 +1789,9 @@ function createAccountSecurityRoutes({
   async function handlePasscodeVerify(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['authVerifier'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['authVerifier', 'grant'])) return err(response, 'unknown_field');
+    const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
+    if (!ctx.session.passkeySignIn && !(await grantOwnedByAccount(bound.grant, ctx, response))) return;
     const a = ctx.account;
     if (!a.passcodeVerifier) return err(response, 'passcode_not_set', 409);
     const nowMs = now();
@@ -1720,7 +1799,7 @@ function createAccountSecurityRoutes({
     const upgradedVerifier = sec.verifierNeedsPepperUpgrade(a.passcodeVerifier) ? await sec.hashVerifier(body.authVerifier) : null;
     // On a full session, re-checking the passcode is a step-up.
     const donorPasscodeStepUp = a.role === 'donor' && !secondFactorEnabled(a);
-    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
+    const patch = { passcodeOk: true, settingsPasscodeAt: nowMs, stepUpGrant: fallbackGrant(ctx, bound), ...(ctx.session.secondFactorOk || donorPasscodeStepUp ? { steppedUpAt: nowMs } : {}) };
     let rotated;
     if (upgradedVerifier) {
       rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
@@ -1873,14 +1952,16 @@ function createAccountSecurityRoutes({
   async function handleVerify(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, ['method', 'code', 'challengeId'])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['method', 'code', 'challengeId', 'grant'])) return err(response, 'unknown_field');
+    const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
+    if (!ctx.session.passkeySignIn && !(await grantOwnedByAccount(bound.grant, ctx, response))) return;
     const unlockingByEmail = body.method === 'email' && ctx.account.failedPasscodeAttempts >= sec.PASSCODE_HARD_LOCK_FAILURES;
     if (!ctx.session.passcodeOk && !unlockingByEmail) return err(response, 'passcode_verification_required', 403);
     const a = ctx.account;
     if (!secondFactorEnabled(a)) return err(response, 'second_factor_not_enrolled', 409);
     if (!limiter.hit('verify:' + a.id, 10).allowed) return err(response, 'rate_limited', 429);
     const nowMs = now();
-    const sessionPatch = { secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
+    const sessionPatch = { stepUpGrant: fallbackGrant(ctx, bound), secondFactorOk: true, steppedUpAt: nowMs, settingsSecondAt: nowMs };
     let rotated;
     if (body.method === 'totp') {
       if (!a.totpSecretEnc) return err(response, 'method_not_enrolled', 409);
@@ -1944,14 +2025,39 @@ function createAccountSecurityRoutes({
   }
 
   // ---------- zero-knowledge vault ----------
+  // Public unlock metadata only: no encrypted key or vault contents.
+  function vaultUnlockMetadata(record) {
+    return {
+      publicKeys: record.publicKeys,
+      slots: record.slots.map((s) => s.kind === 'webauthn_prf'
+        ? { kind: s.kind, credentialId: s.credentialId, prfSalt: s.prfSalt, rpId: s.rpId }
+        : { kind: s.kind }),
+    };
+  }
+
   async function handleVaultGet(request, response) {
-    // Ciphertext only. Delivery and release unlocks fetch it before their own vault unlock (passkey PRF,
-    // passcode, or Recovery Kit) on the device, so the settings gate is not required here. A full
-    // signed-in session (or donor passcode session) is required. Saving, rotating, and replacing
-    // the vault stay behind the settings gate.
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
     const vault = await store.getVault(ctx.account.id);
     if (!vault) return err(response, 'vault_not_found', 404);
+    const metadata = new URL(request.url || '/', 'http://localhost').searchParams.get('metadata') === '1';
+    if (metadata) {
+      return sendJson(response, 200, { vault: vaultUnlockMetadata(vault.record), vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });
+    }
+    if (ctx.session.passkeySignIn) {
+      const query = new URL(request.url || '/', 'http://localhost').searchParams;
+      const vaultGrant = { action: 'vault_open', resourceId: String(ctx.account.id).toLowerCase() };
+      let wanted = vaultGrant;
+      if (query.has('action') || query.has('resourceId')) {
+        const bound = parseGrant({ grant: { action: query.get('action'), ...(query.has('resourceId') ? { resourceId: query.get('resourceId') } : {}) } }, ctx);
+        if (!bound.ok) return err(response, 'invalid_request');
+        wanted = bound.grant;
+      }
+      const allowed = wanted.action === 'vault_open' && actionStepUpFresh(ctx.session) && grantMatches(ctx.session, vaultGrant)
+        && await store.consumeStepUp(ctx.tokenHash, ctx.session.steppedUpAt, ctx.session.stepUpGrant);
+      if (!allowed) {
+        return err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, grant: wanted, vaultUnlock: vaultUnlockMetadata(vault.record) });
+      }
+    }
     return sendJson(response, 200, { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt });
   }
   async function handleVaultPut(request, response, { rotate = false } = {}) {
@@ -2017,18 +2123,21 @@ function createAccountSecurityRoutes({
   const webauthnUserId = (accountId) => createHash('sha256').update('verichar/webauthn-user/v1:' + accountId).digest().subarray(0, 16).toString('base64url');
   const presentPasskey = (c) => ({ credentialId: c.credentialId, algorithm: c.algorithm === wa.ALG_ES256 ? 'ES256' : 'RS256', label: c.label || null,
     transports: c.transports || [], backedUp: Boolean(c.backedUp), createdAt: c.createdAt, lastUsedAt: c.lastUsedAt || null });
-  async function issueWebauthnChallenge(ctx, purpose) {
+  async function issueWebauthnChallenge(ctx, purpose, stepUpGrant = null) {
     const nowMs = now();
     await store.pruneWebauthnChallenges(nowMs);
     const challenge = randomBytes(32);
     const challengeId = randomUUID();
-    await store.createWebauthnChallenge({ id: challengeId, accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose, challengeHash: sha256(challenge), createdAt: nowMs, expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS });
+    await store.createWebauthnChallenge({ id: challengeId, stepUpGrant, accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose, challengeHash: sha256(challenge), createdAt: nowMs, expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS });
     return { challengeId, challenge: challenge.toString('base64url') };
   }
   /** Single use: the first verification attempt deletes the challenge, valid or not. Returns its hash (Buffer) or null. */
-  async function takeWebauthnChallenge(ctx, challengeId, purpose) {
+  async function consumeWebauthnStepChallenge(ctx, challengeId, purpose) {
     if (typeof challengeId !== 'string' || !UUID_RE.test(challengeId)) return null;
-    const c = await store.consumeWebauthnChallenge(challengeId.toLowerCase(), { accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose }, now());
+    return store.consumeWebauthnChallenge(challengeId.toLowerCase(), { accountId: ctx.account.id, tokenHash: ctx.tokenHash, purpose }, now());
+  }
+  async function takeWebauthnChallenge(ctx, challengeId, purpose) {
+    const c = await consumeWebauthnStepChallenge(ctx, challengeId, purpose);
     return c ? Buffer.from(c.challengeHash, 'hex') : null;
   }
   const stepUpNeeded = (response) => err(response, 'step_up_required', 403, { maxAgeSeconds: STEP_UP_TTL_MS / 1000, note: 'Re-check your passcode or 2-step code, then try again.' });
@@ -2038,10 +2147,11 @@ function createAccountSecurityRoutes({
     const body = await readSafeBody(request, response); if (!body) return;
     if (!onlyFields(body, [])) return err(response, 'unknown_field');
     // Adding a factor that can step up needs a fresh check, so a stolen session token alone cannot add one.
+    const existing = await store.listWebauthnCredentials(ctx.account.id);
+    if (ctx.session.passkeySignIn && existing.length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     if (!linkStepUpFresh(ctx)) return stepUpNeeded(response);
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-register:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
-    const existing = await store.listWebauthnCredentials(ctx.account.id);
     if (existing.length && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     if (existing.length >= MAX_PASSKEYS) return err(response, 'too_many_passkeys', 409, { max: MAX_PASSKEYS });
     const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'register');
@@ -2049,7 +2159,7 @@ function createAccountSecurityRoutes({
     return sendJson(response, 200, { challengeId, publicKey: {
       challenge, rp: { id: cfg.rpId, name: cfg.rpName }, user: { id: webauthnUserId(ctx.account.id), name, displayName: name },
       pubKeyCredParams: wa.SUPPORTED_ALGS.map((alg) => ({ type: 'public-key', alg })), timeout: WEBAUTHN_CHALLENGE_TTL_MS, attestation: 'none',
-      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' },
+      authenticatorSelection: { userVerification: 'required', residentKey: 'required', requireResidentKey: true },
       excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
     } });
   }
@@ -2082,9 +2192,15 @@ function createAccountSecurityRoutes({
     await finishCredentialChange(ctx, patch);
     return sendJson(response, 201, { credential: presentPasskey(out.credential), ...rotated });
   }
+  // A passkey sign-in lets the person view their account for the same short window.
+  // Every change still requires its own check in requirePasskeySettingsStepUp.
+  function passkeySignInViewFresh(session) {
+    return Boolean(session && session.passkeySignIn && recentStamp(session.signedInAt));
+  }
+
   async function handlePasskeyList(request, response) {
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
-    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
+    if (!passkeySignInViewFresh(ctx.session) && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     return sendJson(response, 200, { credentials: (await store.listWebauthnCredentials(ctx.account.id)).map(presentPasskey) });
   }
   async function handlePasskeyRevoke(request, response) {
@@ -2102,12 +2218,14 @@ function createAccountSecurityRoutes({
   async function handlePasskeyStepUpOptions(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
     const body = await readSafeBody(request, response); if (!body) return;
-    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    if (!onlyFields(body, ['grant'])) return err(response, 'unknown_field');
+    const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up:' + ctx.account.id, 20).allowed) return err(response, 'rate_limited', 429);
     const creds = await store.listWebauthnCredentials(ctx.account.id);
     if (!creds.length) return err(response, 'no_passkey_registered', 409, { note: 'Add a passkey in Account & Privacy Settings, or confirm with your passcode or a 2-step code.' });
-    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'step_up');
+    if (!(await grantOwnedByAccount(bound.grant, ctx, response))) return;
+    const { challengeId, challenge } = await issueWebauthnChallenge(ctx, 'step_up', bound.grant);
     return sendJson(response, 200, { challengeId, publicKey: {
       challenge, rpId: cfg.rpId, timeout: WEBAUTHN_CHALLENGE_TTL_MS, userVerification: 'required',
       allowCredentials: creds.map((c) => ({ type: 'public-key', id: c.credentialId, transports: c.transports || [] })),
@@ -2115,12 +2233,22 @@ function createAccountSecurityRoutes({
   }
   async function handlePasskeyStepUpVerify(request, response) {
     const ctx = await requireSession(request, response); if (!ctx) return;
-    const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
+    const body = await readWebauthnBody(request, response, ['challengeId', 'credential', 'includeVault', 'grant']); if (!body) return;
+    if (body.includeVault !== undefined && typeof body.includeVault !== 'boolean') return err(response, 'invalid_request');
+    const bound = parseGrant(body, ctx); if (!bound.ok) return err(response, 'invalid_request');
     const cfg = webauthnConfig(response); if (!cfg) return;
     if (!limiter.hit('wa-step-up-verify:' + ctx.account.id, 10).allowed) return err(response, 'rate_limited', 429);
-    const challengeHash = await takeWebauthnChallenge(ctx, body.challengeId, 'step_up');
+    const challenge = await consumeWebauthnStepChallenge(ctx, body.challengeId, 'step_up');
+    const challengeHash = challenge ? Buffer.from(challenge.challengeHash, 'hex') : null;
     if (!challengeHash) return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
     const failed = (reason) => err(response, 'passkey_verification_failed', 403, { reason });
+    const issued = challenge.stepUpGrant || null;
+    const requested = bound.grant;
+    if ((issued === null) !== (requested === null)
+        || (issued && (issued.action !== requested.action || issued.resourceId !== requested.resourceId))) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    if (!(await grantOwnedByAccount(requested, ctx, response))) return;
     const credId = body.credential && typeof body.credential.id === 'string' && /^[A-Za-z0-9_-]{22,1364}$/.test(body.credential.id) ? body.credential.id : null;
     const stored = credId ? await store.getWebauthnCredential(credId) : null;
     // Another account's passkey, a revoked one, or an unknown id: the same answer.
@@ -2132,7 +2260,7 @@ function createAccountSecurityRoutes({
     }
     // Compare-and-set: two parallel assertions with the same counter cannot both pass.
     const nowMs = now();
-    const patch = { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs };
+    const patch = { secondFactorOk: true, steppedUpAt: nowMs, passkeySteppedUpAt: nowMs, stepUpGrant: bound.grant };
     const rotated = await beginCredentialChange(ctx, patch, nowMs, request, response);
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: ctx.account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) return failed('counter_conflict');
     // A server-verified UV passkey assertion counts as the strong factor for all roles and unlocks any passcode lockout.
@@ -2141,13 +2269,165 @@ function createAccountSecurityRoutes({
       console.info(JSON.stringify({ event: 'passcode_unlocked_by_stepup', accountId: ctx.account.id, method: 'passkey' }));
     }
     await finishCredentialChange(ctx, patch);
-    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated });
+    let unlockedVault = {};
+    if (body.includeVault === true && ctx.session.passcodeOk) {
+      const vault = await store.getVault(ctx.account.id);
+      if (vault) {
+        if (bound.grant && bound.grant.action === 'vault_open'
+            && !(await store.consumeStepUp(ctx.tokenHash, patch.steppedUpAt, bound.grant))) return stepUpNeeded(response);
+        unlockedVault = { vault: vault.record, vaultVersion: vault.vaultVersion, keyVersion: vault.keyVersion, updatedAt: vault.updatedAt };
+      }
+    }
+    return sendJson(response, 200, { steppedUp: true, method: 'passkey', maxAgeSeconds: STEP_UP_TTL_MS / 1000, ...rotated, ...unlockedVault });
+  }
+
+  async function handlePasskeySignInOptions(request, response) {
+    const body = await readSafeBody(request, response); if (!body) return;
+    if (!onlyFields(body, [])) return err(response, 'unknown_field');
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    const ipKey = clientIp(request);
+    if (!limiter.hit('wa-signin-opt:' + ipKey, 30).allowed) return err(response, 'rate_limited', 429);
+    const nowMs = now();
+    await store.pruneWebauthnChallenges(nowMs);
+    const challenge = randomBytes(32);
+    const challengeId = randomUUID();
+    await store.createWebauthnChallenge({
+      id: challengeId,
+      accountId: null,
+      tokenHash: null,
+      purpose: 'sign_in',
+      challengeHash: sha256(challenge),
+      createdAt: nowMs,
+      expiresAt: nowMs + WEBAUTHN_CHALLENGE_TTL_MS,
+    });
+    return sendJson(response, 200, {
+      challengeId,
+      publicKey: {
+        challenge: challenge.toString('base64url'),
+        rpId: cfg.rpId,
+        timeout: WEBAUTHN_CHALLENGE_TTL_MS,
+        userVerification: 'required',
+      },
+    });
+  }
+
+  async function handlePasskeySignInVerify(request, response) {
+    const body = await readWebauthnBody(request, response, ['challengeId', 'credential']); if (!body) return;
+    const cfg = webauthnConfig(response); if (!cfg) return;
+    const ipKey = clientIp(request);
+    if (!limiter.hit('wa-signin-verify:' + ipKey, 20).allowed) return err(response, 'rate_limited', 429);
+    if (typeof body.challengeId !== 'string' || !UUID_RE.test(body.challengeId)) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    const nowMs = now();
+    const consumed = await store.consumeWebauthnChallenge(body.challengeId.toLowerCase(), { accountId: null, tokenHash: null, purpose: 'sign_in' }, nowMs);
+    if (!consumed) {
+      return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
+    }
+    const challengeHash = Buffer.from(consumed.challengeHash, 'hex');
+    // Uniform answer for unknown, revoked, rate-limited, or invalid credentials so callers cannot enumerate accounts.
+    const failed = () => err(response, 'passkey_signin_failed', 403);
+    const givenId = body.credential && typeof body.credential.id === 'string' ? body.credential.id : '';
+    // Applied before the lookup, with the same threshold whether or not the credential exists.
+    if (!limiter.hit('wa-signin-cred:' + sha256(givenId), 15).allowed) return failed();
+    const credId = /^[A-Za-z0-9_-]{22,1364}$/.test(givenId) ? givenId : null;
+    const stored = credId ? await store.getWebauthnCredential(credId) : null;
+    if (!stored || stored.revokedAt) return failed();
+    const account = await store.getAccountById(stored.accountId);
+    if (!account || account.deletedAt) return failed();
+    if (!limiter.hit('wa-signin-acct:' + account.id, 15).allowed) return failed();
+    // Discoverable sign-in must return the account's user handle.
+    const uh = body.credential.response && body.credential.response.userHandle;
+    if (typeof uh !== 'string' || uh.length === 0) return failed();
+    if (!timingSafeEqual(
+      createHash('sha256').update(uh, 'utf8').digest(),
+      createHash('sha256').update(webauthnUserId(account.id), 'utf8').digest()
+    )) return failed();
+    let out;
+    try { out = wa.verifyAssertion(body.credential, { challengeHash, config: cfg, stored }); } catch (e) {
+      if (e instanceof wa.WebAuthnError) return failed();
+      throw e;
+    }
+    if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) {
+      return failed();
+    }
+    const freshAccount = (await store.getAccountById(account.id)) || account;
+
+    let deviceJkt = null;
+    let devicePublicJwk = null;
+    const webOrigin = Boolean(request && request.headers && request.headers.origin);
+    if (!webOrigin && request && request.headers && request.headers[DPOP_HEADER]) {
+      const dp = await verifyRequestDeviceProof(request, { accessTokenSha256Hex: null, required: true });
+      if (!dp.ok) return err(response, dp.error, dp.status || 401);
+      deviceJkt = dp.proof.jkt;
+      devicePublicJwk = dp.proof.jwk;
+    }
+    const remembered = Boolean(!webOrigin && deviceJkt && ['charity', 'vendor', 'donor'].includes(freshAccount.role));
+    const absMs = remembered ? (nowMs + absTtlMs) : null;
+    const expMs = remembered ? Math.min(nowMs + idleTtlMs, absMs) : (nowMs + SESSION_TTL_MS);
+    const token = 'vcas_' + randomBytes(32).toString('hex');
+    const tokenHash = sha256(token);
+    await store.createSession({
+      tokenHash,
+      familyId: randomUUID(),
+      accountId: freshAccount.id,
+      passkeySignIn: true,
+      passcodeOk: true,
+      secondFactorOk: true,
+      deviceJkt,
+      devicePublicJwk,
+      remembered,
+      webOrigin,
+      createdAt: nowMs,
+      signedInAt: nowMs,
+      refreshRotated: false,
+      lastSeenAt: nowMs,
+      absoluteExpiresAt: absMs,
+      expiresAt: expMs,
+    });
+    // Adding or removing passkeys still needs a fresh passkey check.
+    await store.updateSession(tokenHash, {
+      passcodeOk: true,
+      secondFactorOk: true,
+    });
+    if (response && !deviceJkt) setSessionCookie(request, response, token);
+    return sendJson(response, 200, {
+      signedIn: true,
+      method: 'passkey',
+      token,
+      expiresAt: new Date(expMs).toISOString(),
+      absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+      remembered,
+      deviceBound: Boolean(deviceJkt),
+      session: {
+        passcodeOk: true,
+        secondFactorOk: true,
+        expiresAt: new Date(expMs).toISOString(),
+        absoluteExpiresAt: absMs != null ? new Date(absMs).toISOString() : null,
+        remembered,
+        deviceBound: Boolean(deviceJkt),
+        stepUpFresh: false,
+      },
+      ...(await statusView(freshAccount)),
+    });
+  }
+
+  async function revokeBridgedCharitySessions(filter, at = now()) {
+    if (charityPortalStore && typeof charityPortalStore.revokeBridgedSessions === 'function') {
+      await charityPortalStore.revokeBridgedSessions(filter, at);
+    }
   }
 
   async function handleLogout(request, response) {
     const ext = extractToken(request, 'authorization');
     if (ext.csrfFailed) return err(response, 'csrf_check_failed', 403);
-    if (ext.token) { await store.endSessionHandoff(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
+    if (ext.token) {
+      const hash = sha256(ext.token);
+      const s = await store.getSession(hash);
+      await store.endSessionHandoff(hash, now());
+      if (s) await revokeBridgedCharitySessions({ accountId: s.accountId, familyId: s.familyId || null });
+      await stopPush('session', hash, 'logout');
+    }
     clearSessionCookie(request, response);
     clearSiteData(response);
     return sendJson(response, 200, { signedOut: true });
@@ -2239,6 +2519,7 @@ function createAccountSecurityRoutes({
       const keepCurrent = body.keepCurrent === true;
       const nowMs = now();
       const revokedCount = await store.revokeAccountSessions(ctx.account.id, { exceptTokenHash: keepCurrent ? ctx.tokenHash : null }, nowMs);
+      await revokeBridgedCharitySessions({ accountId: ctx.account.id, ...(keepCurrent && ctx.session.familyId ? { exceptFamilyId: ctx.session.familyId } : {}) }, nowMs);
       if (!keepCurrent) {
         await stopPush('account', ctx.account.id, 'logout_all');
         clearSessionCookie(q, r);
@@ -2246,7 +2527,7 @@ function createAccountSecurityRoutes({
       }
       return sendJson(r, 200, { signedOutAll: !keepCurrent, revokedOthers: keepCurrent, revokedCount });
     },
-    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
+    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!passkeySignInViewFresh(ctx.session) && !(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
     'POST /v1/account/passcode': handlePasscodeSet,
     'POST /v1/account/passcode/rotate': handlePasscodeRotate,
@@ -2271,6 +2552,8 @@ function createAccountSecurityRoutes({
     'POST /v1/account/security/webauthn/credentials/revoke': handlePasskeyRevoke,
     'POST /v1/account/security/webauthn/step-up/options': handlePasskeyStepUpOptions,
     'POST /v1/account/security/webauthn/step-up/verify': handlePasskeyStepUpVerify,
+    'POST /v1/account/security/webauthn/signin/options': handlePasskeySignInOptions,
+    'POST /v1/account/security/webauthn/signin/verify': handlePasskeySignInVerify,
     'POST /v1/account/contact/start': handleContactStart,
     'POST /v1/account/contact/reverify': handleContactReverify,
     'POST /v1/account/contact/reverify/finish': handleContactReverifyFinish,
@@ -2329,11 +2612,43 @@ function createAccountSecurityRoutes({
     const ctx = await loadSession(token, request, { viaCookie: false });
     return ctx && !ctx.authError ? ctx : null;
   };
+  handleAccount.loadAccountSessionFromRequest = async (request) => {
+    if (!request || !request.headers) return null;
+    const candidates = [];
+    if (request.headers['x-verichar-account-session']) candidates.push(extractToken(request, 'x-verichar-account-session'));
+    if (request.headers.authorization) candidates.push(extractToken(request, 'authorization'));
+    const cookie = readSessionCookie(request);
+    if (cookie) {
+      if (!cookieCsrfAllowed(request)) return { csrfFailed: true };
+      candidates.push({ token: cookie, viaCookie: true, csrfFailed: false });
+    }
+    for (const ext of candidates) {
+      if (!ext || ext.csrfFailed || !ext.token) continue;
+      const ctx = await loadSession(ext.token, request, { viaCookie: Boolean(ext.viaCookie) });
+      if (ctx && !ctx.authError) return { token: ext.token, ctx };
+    }
+    return null;
+  };
+  handleAccount.isAccountSessionFamilyLive = async (accountId, familyId) => {
+    if (!accountId || !familyId) return false;
+    return store.isAccountSessionFamilyLive(accountId, familyId, now());
+  };
+  handleAccount.revokeAccountSessionFamily = async (accountId, familyId) => {
+    if (!accountId || !familyId) return;
+    const at = now();
+    let live = [];
+    try { live = (await store.listAccountSessions(accountId, at)).filter((s) => s.familyId === familyId); }
+    catch { console.error('Mobile push device lookup failed.'); }
+    await store.revokeSessionFamily(familyId, at);
+    await revokeBridgedCharitySessions({ accountId, familyId }, at);
+    for (const s of live) await stopPush('session', s.tokenHash, 'logout');
+  };
   handleAccount.revokeAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;
     const ctx = await loadSession(token, request, { viaCookie: false });
     if (!ctx || ctx.authError || ctx.account.role !== 'charity') return false;
     await store.revokeSession(ctx.tokenHash, now());
+    await revokeBridgedCharitySessions({ accountId: ctx.account.id, familyId: ctx.session.familyId || null });
     await stopPush('session', ctx.tokenHash, 'logout');
     return true;
   };

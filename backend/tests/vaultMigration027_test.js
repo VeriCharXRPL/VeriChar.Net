@@ -50,7 +50,7 @@ describe('migration 027 file and runner', () => {
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));
-    assert.equal(applied[applied.length - 1], '050_veripro_wallet_proof_uses.sql');
+    assert.equal(applied[applied.length - 1], '052_webauthn_challenge_step_up_grant.sql');
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
     assert.deepEqual(recorded, applied);
     assert.equal(queries.length, applied.length + 4);
