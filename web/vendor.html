@@ -1066,6 +1066,10 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     if (!quiet && (!view || !view.need || view.need.id !== id)) $('#orderBannerPayout').hidden = true;
     const [r, owner] = await Promise.all([api('/v1/deliveries/needs/' + id), signedInVendor()]);
     if (!r.ok) { $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false; return showMsg($('#findMsg'), 'err', errorText(r.body, r.status)); }
+    if (r.body && r.body.viewer !== 'vendor') {
+      $('#orderBannerPayout').hidden = true; $('#needView').hidden = true; $('#linkView').hidden = true; $('#proofView').hidden = true; $('#delEmpty').hidden = false;
+      return showMsg($('#findMsg'), 'warn', accountSessionInfo() ? VAULT_STEPS.mismatch : VAULT_STEPS.signin);
+    }
     if (!quiet) showMsg($('#findMsg'), '', '');
     view = r.body;
     payoutAddress = owner.address;

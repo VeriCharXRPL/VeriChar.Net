@@ -137,7 +137,9 @@ export function createApiClient(opts: ClientOptions) {
       if (t && ACCOUNT.test(t)) headers.authorization = 'Bearer ' + t;
     } else if (optionalAccount) {
       const t = opts.getAccountToken();
+      const portal = opts.getPortalToken();
       if (t && ACCOUNT.test(t)) headers['x-verichar-account-session'] = t;
+      else if (portal && PORTAL.test(portal)) headers.authorization = 'Bearer ' + portal;
     }
     if (auth === 'account' || auth === 'portal+account' || auth === 'account-session') {
       const t = opts.getAccountToken();
@@ -597,7 +599,7 @@ export function createApiClient(opts: ClientOptions) {
     decideDelivery: (proofId: string, d: { decision: 'confirm'; location: LocationBlock } | { decision: 'dispute'; reason: string }) => call<StartedSignature & { decision: string }>('POST', `/v1/charity/deliveries/${proofId}/decision`, { ...d, client: 'mobile' }),
     finishCharitySignature: (requestId: string, requestSecret: string) => finish<{ decision: string; proof: unknown }>(`/v1/charity/deliveries/signatures/${requestId}/finish`, { requestSecret }),
     getReleaseKit: (condition: string) => call<{ condition: string; oracleShares: unknown[]; gift: { needId: string }; release: { state: string } }>('GET', `/v1/custody/release-kits/${condition}`),
-    getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`),
+    getReleaseKeys: (needId: string) => call<{ vendor: Record<string, unknown>; charity: Record<string, unknown> }>('GET', `/v1/custody/needs/${needId}/release-keys`, undefined, undefined, true),
     postCharityHalf: (condition: string, half: Record<string, unknown>) => call<{ release: { state: string } }>('POST', `/v1/custody/release-kits/${condition}/charity-half`, { half }),
 
     // ---------- vendor hub (parity with web/vendor.html)
@@ -608,7 +610,7 @@ export function createApiClient(opts: ClientOptions) {
     attachVendorShipment: (escrowId: string, body: { carrier: string; trackingNumber: string }) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}`, body),
     verifyVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment; charityNotified?: boolean }>('POST', `/v1/vendor/shipments/${escrowId}/verify`, {}),
     delayVendorShipment: (escrowId: string) => call<{ network: string; shipment: VendorShipment }>('POST', `/v1/vendor/shipments/${escrowId}/delay`, {}),
-    getVendorNeed: (needId: string) => call<VendorNeedView>('GET', `/v1/deliveries/needs/${needId}`),
+    getVendorNeed: (needId: string) => call<VendorNeedView>('GET', `/v1/deliveries/needs/${needId}`, undefined, undefined, true),
     getNeedCandidates: (needId: string) => call<{ candidates: NeedGiftCandidate[]; refused?: RefusedGiftCandidate[]; destinationTag?: number }>('GET', `/v1/deliveries/needs/${needId}/candidates`),
     linkNeedGift: (needId: string, body: { owner: string; sequence: number }) => call<unknown>('POST', `/v1/deliveries/needs/${needId}/escrows`, body),
     registerVendorReleaseKey: (needId: string, body: { role: 'vendor'; publicKeyJwk: Record<string, unknown>; mlKemPublicKey: string; keyProtection: 'zk_vault'; via: 'xaman' }) =>
@@ -624,7 +626,7 @@ export function createApiClient(opts: ClientOptions) {
     getReleaseKitBackup: (condition: string) => call<Record<string, unknown>>('GET', `/v1/custody/release-kits/${condition}/backup`),
 
     // ---------- vendor proof (Flow B; the start carries the account session for the single-use step-up, the Xaman signature is the auth)
-    releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }),
+    releaseQueue: (vendor: string) => call<{ gifts: VendorGift[] }>('GET', '/v1/custody/release-queue', undefined, { vendor }, true),
     submitProof: (escrowId: string, p: { evidence: readonly EvidenceCommitment[]; deliveredAt: string; location: LocationBlock }) => call<StartedSignature>('POST', `/v1/deliveries/escrows/${escrowId}/proofs`, { ...p, client: 'mobile' }),
     finishVendorSignature: (requestId: string, requestSecret: string) => finish<{ proof: unknown }>(`/v1/deliveries/signatures/${requestId}/finish`, { requestSecret }),
     checkEscrow: (escrowId: string) => call<{ escrow: { id: string; status: string }; changed: boolean; ledger?: string }>('POST', `/v1/deliveries/escrows/${escrowId}/check`, {}),

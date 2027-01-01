@@ -566,7 +566,7 @@ describe('care vouchers API (' + label + ')', { skip }, () => {
     const posted = await call('POST', kitUrl + '/charity-half', { body: half.body });
     assert.deepEqual([posted.status, posted.body.release && posted.body.release.state], [201, 'ready'], JSON.stringify(posted.body));
     const fakeClient = createFakeXrplClient(ledger, { closeTime: () => xrpl.unixTimeToRippleTime(clock) });
-    const engine = createReleaseEngine({ api: createHttpApi(base), client: fakeClient, wallet: clinician, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
+    const engine = createReleaseEngine({ api: createHttpApi(base, undefined, { accountSession: clinicianFull.token }), client: fakeClient, wallet: clinician, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
     const res = (await engine.runOnce()).find((x) => x.condition === condition);
     assert.equal(res && res.outcome, 'released', JSON.stringify(res));
     const finished = fakeClient.submitted.at(-1);

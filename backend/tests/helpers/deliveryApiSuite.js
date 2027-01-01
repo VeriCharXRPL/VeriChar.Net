@@ -92,6 +92,8 @@ describe(`delivery confirmation API (${label})`, { skip }, () => {
   let need;
 
   const call = async (method, path, { body, token } = {}) => {
+    // The need view is participant-only: existing reads act as the need's charity unless a test says otherwise.
+    if (!token && method === 'GET' && /^\/v1\/deliveries\/needs\/[0-9a-f-]{36}$/i.test(path) && walletToken) token = walletToken;
     const response = await fetch(base + path, {
       method,
       headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },

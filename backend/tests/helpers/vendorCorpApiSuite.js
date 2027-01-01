@@ -626,7 +626,7 @@ describe(`vendor portal v2 + enterprise audit trail API (${label})`, { skip }, (
     assert.equal((await call('POST', `/v1/vendor/shipments/${id}`, { account: s.vendor, body: { carrier: 'usps', trackingNumber: USPS } })).body.error, 'shipment_already_delivered');
 
     // Zero custody: the carrier scan changed nothing on the gift.
-    const view = await call('GET', `/v1/deliveries/needs/${gifts.B1.need.id}`);
+    const view = await call('GET', `/v1/deliveries/needs/${gifts.B1.need.id}`, { account: s.vendor });
     assert.equal(view.body.gifts[0].escrow.status, 'funded');
     assert.equal(view.body.stage, 'funded');
     assert.ok(!view.text.includes(UPS) && !view.text.includes('carrier'), 'no tracking data on the public need page');

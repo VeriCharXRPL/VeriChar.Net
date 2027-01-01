@@ -55,7 +55,26 @@ describe(`donor API (${label})`, { skip }, () => {
   let seq = 100;
 
   const giftSecrets = new Map();
-  const call = async (method, path, { body, token } = {}) => {
+  // A fresh full vendor session each time: the suite moves its clock past the 30-minute session.
+  let vendorCreds = null;
+  const vendorSession = async () => {
+    const sec = require('../../src/accountSecurity');
+    if (!vendorCreds) {
+      vendorCreds = await fullSession(base, 'vendor', vendor, () => clock);
+      return vendorCreds.token;
+    }
+    const s = await walletSession(base, 'vendor', vendor);
+    let token = s.token;
+    const p = await jsonCall(base, 'POST', '/v1/account/passcode/verify', { token, body: { authVerifier: vendorCreds.authVerifier } });
+    if (p.body && p.body.sessionToken) token = p.body.sessionToken;
+    const v = await jsonCall(base, 'POST', '/v1/account/2fa/verify', { token, body: { method: 'recovery', code: vendorCreds.recoveryCodes.shift() } });
+    if (v.status !== 200) throw new Error('vendor 2fa ' + JSON.stringify(v.body));
+    if (v.body && v.body.sessionToken) token = v.body.sessionToken;
+    return token;
+  };
+  const call = async (method, path, { body, token, account } = {}) => {
+    if (!account && !token && method === 'GET' && path.startsWith('/v1/custody/release-queue?vendor=' + vendor.classicAddress)) account = await vendorSession();
+    if (!token && method === 'GET' && /^\/v1\/deliveries\/needs\/[0-9a-f-]{36}$/i.test(path) && walletToken) token = walletToken;
     const finishMatch = method === 'POST' && /^[/]v1[/]donor[/]gifts[/]([^/]+)[/]finish$/.exec(path);
     let sent = body;
     if (finishMatch && body && typeof body === 'object' && body.requestSecret === undefined && giftSecrets.has(finishMatch[1])) {
@@ -63,7 +82,7 @@ describe(`donor API (${label})`, { skip }, () => {
     }
     const response = await fetch(base + path, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(account ? { 'x-verichar-account-session': account } : {}) },
       body: sent === undefined ? undefined : JSON.stringify(sent),
     });
     const json = await response.json();
@@ -399,7 +418,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const kitUrl = `/v1/custody/release-kits/${condition}`;
     const stateOf = async () => (await call('GET', kitUrl)).body.release.state;
     const fakeClient = createFakeXrplClient(ledger, { closeTime: () => xrpl.unixTimeToRippleTime(clock) });
-    const engine = createReleaseEngine({ api: createHttpApi(base), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
+    const engine = createReleaseEngine({ api: createHttpApi(base, undefined, { accountSession: vendorSession }), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
     const halfFor = async (o = {}) => charityHalfBody({
       kit: (await call('GET', kitUrl)).body, vendorKey: pub(vendorKey), charityPrivateKeyJwk: charityKey.privateKeyJwk, wallet: charity, ...o,
     });
@@ -553,7 +572,7 @@ describe(`donor API (${label})`, { skip }, () => {
     assert.equal((await call('GET', kitUrl)).body.charityHalfStatement.attestation, 'charity_wallet_session');
 
     const fakeClient = createFakeXrplClient(ledger, { closeTime: () => xrpl.unixTimeToRippleTime(clock) });
-    const engine = createReleaseEngine({ api: createHttpApi(base), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
+    const engine = createReleaseEngine({ api: createHttpApi(base, undefined, { accountSession: vendorSession }), client: fakeClient, wallet: vendor, vendorPrivateKeyJwk: vendorKey.privateKeyJwk });
     const res = (await engine.runOnce()).find((r) => r.condition === condition);
     assert.equal(res && res.outcome, 'released', 'EscrowFinish submitted automatically once the charity half arrived');
     assert.ok(validateFulfillment(fakeClient.submitted.at(-1).Fulfillment, condition));

@@ -1026,17 +1026,42 @@ function createDonorRoutes({
     return sendJson(response, 200, backup);
   }
 
-  async function handleReleaseKeysRead(response, needId) {
+  /** The need's charity, its assigned vendor, or a donor that locked one of its gifts. */
+  async function isNeedParticipant(request, loaded) {
+    const portal = charityAuth && typeof charityAuth.readSession === 'function' ? await charityAuth.readSession(request) : null;
+    if (portal && portal.application.id === loaded.need.applicationId) return true;
+    const who = accountGate && typeof accountGate.readViewer === 'function' ? await accountGate.readViewer(request) : null;
+    if (!who) return false;
+    if (who.role === 'vendor' || who.role === 'clinician') return who.address === loaded.need.vendorAddress;
+    if (who.role === 'charity') {
+      try { return charityWallet(loaded.charity) === who.address; } catch { return false; }
+    }
+    if (who.role === 'donor') {
+      const escrows = await deliveryStore.listEscrowsForNeeds([loaded.need.id]);
+      return escrows.some((e) => e.owner === who.address);
+    }
+    return false;
+  }
+
+  async function handleReleaseKeysRead(request, response, needId) {
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const keys = await donorStore.getReleaseKeys(needId);
     let charityAddress = null;
     try { charityAddress = charityWallet(loaded.charity); } catch { charityAddress = null; }
+    let charity = publicKeyView(keys.charity);
+    // A protected charity's signer wallet is a stable identifier: only its participants see it.
+    const hideSigner = protectedApplication(loaded.charity) && !(await isNeedParticipant(request, loaded));
+    if (hideSigner && charity) {
+      const { signerAddress, signerPublicKey, signedBlob, ...rest } = charity;
+      charity = rest;
+    }
     return sendJson(response, 200, {
       network: NETWORK, needId, ready: keysReady(keys),
-      vendor: publicKeyView(keys.vendor), charity: publicKeyView(keys.charity),
+      vendor: publicKeyView(keys.vendor), charity,
       // H2: the accounts each key must be signed by (vendor = the escrow Destination).
-      signers: { vendor: loaded.need.vendorAddress, charity: charityAddress },
+      signers: { vendor: loaded.need.vendorAddress, charity: hideSigner ? null : charityAddress },
+
     });
   }
 
@@ -1548,8 +1573,12 @@ function createDonorRoutes({
   }
 
   /** The vendor's linked gifts and where each stands; what the auto-release engine polls. */
-  async function handleReleaseQueue(response, vendor) {
+  async function handleReleaseQueue(request, response, vendor) {
+    // Only the vendor's own full vendor account session reads its queue.
     if (typeof vendor !== 'string' || !xrpl.isValidClassicAddress(vendor)) return sendJson(response, 400, { error: 'invalid_vendor' });
+    const who = accountGate && typeof accountGate.readViewer === 'function' ? await accountGate.readViewer(request) : null;
+    if (!who) return sendJson(response, 401, { error: 'account_session_required' });
+    if (!['vendor', 'clinician'].includes(who.role) || who.address !== vendor) return sendJson(response, 403, { error: 'account_mismatch', expectedRole: 'vendor' });
     const nowMs = now();
     const kits = await donorStore.listLinkedKitsForDestination(vendor);
     const gifts = [];
@@ -1603,7 +1632,7 @@ function createDonorRoutes({
       }
       const keysMatch = ROUTES.releaseKeys.exec(path);
       if (keysMatch) {
-        if (request.method === 'GET') return await handleReleaseKeysRead(response, keysMatch[1].toLowerCase()), true;
+        if (request.method === 'GET') return await handleReleaseKeysRead(request, response, keysMatch[1].toLowerCase()), true;
         if (request.method === 'POST') return await handleReleaseKeyRegister(request, response, keysMatch[1].toLowerCase()), true;
         return methodNotAllowed(response, 'GET, POST'), true;
       }
@@ -1614,7 +1643,7 @@ function createDonorRoutes({
       }
       if (path === '/v1/custody/release-queue') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        return await handleReleaseQueue(response, url.searchParams.get('vendor')), true;
+        return await handleReleaseQueue(request, response, url.searchParams.get('vendor')), true;
       }
       if (path === '/v1/donor/needs') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;

@@ -45,9 +45,9 @@ const BASE_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 30 * 60_000;
 
 /** A tiny fetch client for the public VeriChar routes the engine uses. */
-function createHttpApi(base, fetchImpl = globalThis.fetch) {
+function createHttpApi(base, fetchImpl = globalThis.fetch, { accountSession = null } = {}) {
   async function call(method, route) {
-    const res = await fetchImpl(new URL(route, base), { method, headers: method === 'POST' ? { 'content-type': 'application/json' } : {}, body: method === 'POST' ? '{}' : undefined });
+    const res = await fetchImpl(new URL(route, base), { method, headers: { ...(method === 'POST' ? { 'content-type': 'application/json' } : {}), ...(accountSession ? { 'x-verichar-account-session': typeof accountSession === 'function' ? await accountSession() : accountSession } : {}) }, body: method === 'POST' ? '{}' : undefined });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`${method} ${route} answered ${res.status} ${json.error || ''}`.trim());
     return json;
@@ -146,7 +146,7 @@ if (require.main === module) {
     const pollMs = Math.max(10, Number(process.env.POLL_SECONDS || 30)) * 1000;
     const client = await connectClient();
     const engine = createReleaseEngine({
-      api: createHttpApi(process.env.VERICHAR_API), client, wallet, vendorPrivateKeyJwk,
+      api: createHttpApi(process.env.VERICHAR_API, globalThis.fetch, { accountSession: process.env.VERICHAR_ACCOUNT_SESSION || null }), client, wallet, vendorPrivateKeyJwk,
       maxFeeDrops: process.env.MAX_FEE_DROPS, log: (line) => process.stdout.write(`${new Date().toISOString()} ${line}\n`),
     });
     try {
