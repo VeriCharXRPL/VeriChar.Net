@@ -40,7 +40,7 @@ test('APP_VARIANT=veripro builds the standalone VeriPro app and keeps Testnet fa
   assert.equal(dev.scheme, 'veripro');
   assert.equal(dev.ios?.bundleIdentifier, 'net.veripro.app.dev');
   assert.equal(dev.android?.package, 'net.veripro.app.dev');
-  assert.deepEqual(dev.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'development', product: 'veripro' });
+  assert.deepEqual(dev.extra, { network: 'testnet', apiBaseUrl: 'https://api.verichar.net', variant: 'development', product: 'veripro', eas: { projectId: '2a06d4f2-74ab-4ebe-91a2-271360f341f7' } });
   const preview = buildConfig({ ...NET, APP_VARIANT: 'veripro', APP_BUILD_PROFILE: 'preview' });
   assert.equal(preview.name, 'VeriPro Preview');
   assert.equal(preview.ios?.bundleIdentifier, 'net.veripro.app.preview');
@@ -211,4 +211,21 @@ test('VeriPro sign-in asks Xaman to return directly to the VeriPro app', async (
 test('mobile escrow status matches the web status format', () => {
   const view = { needId: 'need', jobStatus: 'funded', escrowEligible: true, escrow: { status: 'pending' } } as unknown as Parameters<typeof escrowStatusLine>[0];
   assert.equal(escrowStatusLine(view), 'Status: pending');
+});
+
+test('each app resolves to its own EAS project', () => {
+  const base = { extra: { eas: { projectId: '00000000-0000-0000-0000-000000000000' } } };
+  for (const profile of ['development', 'preview', 'production']) {
+    const env = { ...GOOD_ENV, VERICHAR_STORE_RELEASE_APPROVED: 'true' };
+    for (const variant of [profile, 'verichar']) {
+      const companion = buildConfig({ ...env, APP_VARIANT: variant, APP_BUILD_PROFILE: profile }, base);
+      assert.equal(companion.slug, 'verichar-companion');
+      assert.equal(companion.extra?.eas?.projectId, 'abe95d1e-854c-486a-82c9-c644d34b9784');
+    }
+    for (const selection of [{ APP_VARIANT: 'veripro' }, { APP_VARIANT: profile, APP_PRODUCT: 'veripro' }]) {
+      const pro = buildConfig({ ...env, ...selection, APP_BUILD_PROFILE: profile }, base);
+      assert.equal(pro.slug, 'veripro');
+      assert.equal(pro.extra?.eas?.projectId, '2a06d4f2-74ab-4ebe-91a2-271360f341f7');
+    }
+  }
 });

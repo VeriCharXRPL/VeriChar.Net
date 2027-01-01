@@ -262,6 +262,7 @@ function CompanionApp() {
   };
 
   const coldRestore = useRef(true);
+  const [signInReset, setSignInReset] = useState(0);
   lockActions.current = {
     verify: async () => {
       const gen = sessions.accountGeneration();
@@ -323,6 +324,8 @@ function CompanionApp() {
               setRoute(workspaceRoute(effectiveRole));
             }}
             onMenu={openMenu}
+            resetKey={signInReset}
+            onSessionExpired={() => { void lockActions.current?.expired().catch(() => undefined); }}
           />
         );
         break;
@@ -399,9 +402,9 @@ function CompanionApp() {
           {/* Keep the same container while locked so an open workspace retains photos, files, and location. */}
           <View
             style={st.root}
-            pointerEvents={locked || appLock.isBlocked() ? 'none' : 'auto'}
-            accessibilityElementsHidden={locked || appLock.isBlocked()}
-            importantForAccessibility={locked || appLock.isBlocked() ? 'no-hide-descendants' : 'auto'}
+            pointerEvents={(locked || appLock.isBlocked()) && !(boot && !boot.ok) ? 'none' : 'auto'}
+            accessibilityElementsHidden={(locked || appLock.isBlocked()) && !(boot && !boot.ok)}
+            importantForAccessibility={(locked || appLock.isBlocked()) && !(boot && !boot.ok) ? 'no-hide-descendants' : 'auto'}
           >
             {boot?.ok ? renderLockGate(appLock, route.at, renderScreen) : renderScreen()}
           </View>
@@ -422,7 +425,13 @@ function CompanionApp() {
         signingAddress={signingAddress}
         onSelectRole={selectRole}
         onOpenWorkspace={() => setRoute(workspaceRoute(role))}
-        onOpenSignIn={() => setRoute({ at: 'signin' })}
+        onOpenSignIn={() => {
+          if (!sessions.account()) {
+            void lockActions.current?.expired().catch(() => undefined);
+            setSignInReset((k) => k + 1);
+          }
+          setRoute({ at: 'signin' });
+        }}
         onOpenSettings={() => setRoute({ at: 'settings' })}
         onOpenNeeds={() => { if (!appLock.isBlocked() && sessions.account() && role === 'charity') setRoute({ at: 'charity-needs' }); }}
         onOpenEarnings={() => { if (!appLock.isBlocked() && sessions.account() && role === 'vendor') setRoute({ at: 'vendor-earnings' }); }}
