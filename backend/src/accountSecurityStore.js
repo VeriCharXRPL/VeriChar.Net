@@ -569,6 +569,14 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
         if (replacedByHash && !s.replacedByHash) s.replacedByHash = replacedByHash;
       }
     },
+    async isAccountSessionFamilyLive(accountId, familyId) {
+      const a = accounts.get(accountId);
+      if (!a || a.deletedAt || !familyId) return false;
+      for (const s of sessions.values()) {
+        if (s.accountId === accountId && s.familyId === familyId && !s.revokedAt) return true;
+      }
+      return false;
+    },
     async revokeSessionFamily(familyId, nowMs = now()) {
       if (!familyId) return 0;
       let n = 0; const t = iso(nowMs);
@@ -787,6 +795,7 @@ const sessionFromRow = (r) => (r ? {
   secondFactorOk: r.second_factor_ok,
   steppedUpAt: iso(r.stepped_up_at),
   passkeySteppedUpAt: iso(r.passkey_stepped_up_at),
+  passkeySignIn: Boolean(r.passkey_signin),
   settingsPasscodeAt: iso(r.settings_passcode_at),
   settingsSecondAt: iso(r.settings_second_at),
   deviceJkt: r.device_jkt ?? null,
@@ -1047,6 +1056,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
         if (!cur.rows[0]) { await client.query('ROLLBACK'); return null; }
         const before = accountFromRow(cur.rows[0]);
         const s = await client.query('UPDATE account_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [accountId, t]);
+        await client.query("DELETE FROM charity_sessions WHERE account_id = $1 AND auth_method = 'account'", [accountId]);
         const d = await client.query("UPDATE mobile_push_devices SET token_status = 'revoked', status_reason = 'account_deleted', revoked_at = $2 WHERE account_id = $1 AND token_status = 'active'", [accountId, t]);
         await client.query('DELETE FROM account_contact_codes WHERE account_id = $1', [accountId]);
         if (before.contactHash) {
@@ -1091,7 +1101,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
       const createdAt = iso(rec.createdAt ?? Date.now());
       const lastSeenAt = rec.lastSeenAt != null ? iso(rec.lastSeenAt) : createdAt;
       await q(
-        'INSERT INTO account_sessions (token_hash, family_id, account_id, passcode_ok, second_factor_ok, device_jkt, device_public_jwk, remembered, web_origin, created_at, last_seen_at, absolute_expires_at, expires_at, signed_in_at, refresh_rotated) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15)',
+        'INSERT INTO account_sessions (token_hash, family_id, account_id, passcode_ok, second_factor_ok, device_jkt, device_public_jwk, remembered, web_origin, created_at, last_seen_at, absolute_expires_at, expires_at, signed_in_at, refresh_rotated, passkey_signin) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16)',
         [
           rec.tokenHash,
           rec.familyId || randomUUID(),
@@ -1108,6 +1118,7 @@ function createPgAccountSecurityStore({ pool } = {}) {
           iso(rec.expiresAt),
           iso(rec.signedInAt ?? rec.createdAt ?? Date.now()),
           Boolean(rec.refreshRotated),
+          Boolean(rec.passkeySignIn),
         ]
       );
     },
@@ -1219,6 +1230,13 @@ function createPgAccountSecurityStore({ pool } = {}) {
         [accountId, exceptTokenHash, iso(nowMs)]
       );
       return rowCount;
+    },
+    async isAccountSessionFamilyLive(accountId, familyId) {
+      if (!familyId) return false;
+      const { rows } = await q(
+        'SELECT 1 FROM account_sessions a JOIN account_security s ON s.account_id = a.account_id WHERE a.account_id = $1 AND a.family_id = $2 AND a.revoked_at IS NULL AND s.deleted_at IS NULL LIMIT 1',
+        [accountId, familyId]);
+      return rows.length > 0;
     },
     async listAccountSessions(accountId, nowMs = Date.now()) {
       const t = iso(nowMs);

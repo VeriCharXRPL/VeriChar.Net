@@ -1745,14 +1745,23 @@ WALLET_SEED=&lt;your Testnet seed&gt; npm run wallet-proof:sign -- '&lt;challeng
     $('#signature').value = '';
   }
 
-  $('#signOut').addEventListener('click', async () => {
+  async function endPortalSession() {
+    const fromAccount = Boolean(session && session.authMethod === 'account');
+    if (fromAccount) {
+      let out = await api('/v1/account/session/logout', { method: 'POST', body: {} });
+      if (!out.ok) out = await api('/v1/account/session/logout', { method: 'POST', body: {} });
+      try { sessionStorage.removeItem('verichar.accountSession.v1'); } catch { /* storage unavailable */ }
+    }
     await api('/v1/charity/session/logout', { method: 'POST', auth: true });
+  }
+  $('#signOut').addEventListener('click', async () => {
+    await endPortalSession();
     lockVault(null, { quiet: true }); saveSession(null); charity = null; needs = [];
     toast('Signed out');
     render();
   });
   $('#useWallet').addEventListener('click', async () => {
-    await api('/v1/charity/session/logout', { method: 'POST', auth: true });
+    await endPortalSession();
     lockVault(null, { quiet: true }); saveSession(null); charity = null; needs = [];
     render();
     selectMethod(options.xaman ? 'xaman' : 'manual', true);

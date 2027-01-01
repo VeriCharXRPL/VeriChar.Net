@@ -110,7 +110,7 @@
     else sessionStorage.removeItem(SESSION_KEY);
   };
 
-  async function api(path, { method = 'GET', body } = {}) {
+  async function api(path, { method = 'GET', body, retried = false } = {}) {
     const headers = { accept: 'application/json' };
     if (method !== 'GET' && method !== 'HEAD') headers['x-verichar-csrf'] = '1';
     if (body !== undefined) {
@@ -125,8 +125,40 @@
       let data = null;
       try { data = await res.json(); } catch (e) { data = null; }
       if (res.status === 401) { saveSession(null); vaultSession.lock('session_ended'); status = null; render(); }
+      clearTimeout(timer);
+      if (!retried && method !== 'GET' && res.status === 403 && data && data.error === 'passkey_step_up_required'
+          && status && !status.accountSettingsLocked && Vault.passkeySupported()
+          && path.indexOf('/v1/account/security/webauthn/step-up/') !== 0
+          && path.indexOf('/v1/account/security/webauthn/signin/') !== 0) {
+        // The server refused before changing anything. Confirm with the passkey once, then repeat the same request.
+        const confirmed = await confirmAccountPasskey();
+        if (confirmed) return await api(path, { method, body, retried: true });
+      }
       return { ok: res.ok, status: res.status, body: data };
     } catch (e) { return { ok: false, status: 0, body: null }; } finally { clearTimeout(timer); }
+  }
+
+  let accountPasskeyConfirming = null;
+  function confirmAccountPasskey() {
+    if (accountPasskeyConfirming) return accountPasskeyConfirming;
+    accountPasskeyConfirming = (async () => {
+      try {
+        const o = await api('/v1/account/security/webauthn/step-up/options', { method: 'POST', body: {} });
+        if (!o.ok || !o.body || !o.body.publicKey) return false;
+        const pk = o.body.publicKey;
+        const got = await navigator.credentials.get({ publicKey: {
+          challenge: b64uBytes(pk.challenge),
+          rpId: pk.rpId,
+          timeout: pk.timeout || 120000,
+          userVerification: 'required',
+          allowCredentials: (pk.allowCredentials || []).map((c) => ({ type: 'public-key', id: b64uBytes(c.id), transports: c.transports })),
+        } });
+        if (!got) return false;
+        const v = await api('/v1/account/security/webauthn/step-up/verify', { method: 'POST', body: { challengeId: o.challengeId, credential: Vault.assertionJSON(got) } });
+        return Boolean(v.ok && v.body && v.body.steppedUp === true);
+      } catch { return false; }
+    })().finally(() => { accountPasskeyConfirming = null; });
+    return accountPasskeyConfirming;
   }
   function say(id, kind, text) {
     const el = $(id); if (!el) return;

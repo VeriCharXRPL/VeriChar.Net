@@ -552,7 +552,7 @@ function createApiServer({
       : getApplicationDataKey(applicationDataKey === undefined ? process.env.APPLICATION_DATA_KEY : applicationDataKey);
   } catch { accountDataKey = null; }
   const handleAccount = createAccountSecurityRoutes({
-    sendJson, readBody, store: accountSecurityStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now, pushDevices: mobilePushStore,
+    sendJson, readBody, store: accountSecurityStore, charityPortalStore, applicationDataKey: accountDataKey, emailSender, smsSender, xamanClient, now, pushDevices: mobilePushStore,
     production: process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
     webauthn: webauthnConfig,
     corsOrigins,
@@ -635,6 +635,7 @@ function createApiServer({
     corsOrigins,
     loadAccountSession: handleAccount.loadAccountSession,
     loadAccountSessionFromRequest: handleAccount.loadAccountSessionFromRequest,
+    isAccountSessionFamilyLive: handleAccount.isAccountSessionFamilyLive,
     revokeAccountSession: handleAccount.revokeAccountSession,
   });
   const handleDeliveries = createDeliveryRoutes({

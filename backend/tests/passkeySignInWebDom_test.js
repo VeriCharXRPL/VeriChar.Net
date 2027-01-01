@@ -113,13 +113,16 @@ function makeDom(html) {
 }
 
 describe('web DOM runtime: passkey-only sign-in on account.html and charity.html', () => {
-  it('account.html: defaults to Passkey tab, signs in with 1 tap into #securityCards, and falls back cleanly on cancel', async () => {
+  it('account.html: defaults to Passkey tab, signs in with 1 tap into #securityCards, and falls back cleanly on cancel', () => accountScenario(false));
+  it('account.html: adding a passkey asks for a fresh passkey check and stops if that check is cancelled', () => accountScenario(true));
+  async function accountScenario(testStepUp) {
     const html = fs.readFileSync(path.join(ROOT, 'web/account.html'), 'utf8');
     const js = fs.readFileSync(path.join(ROOT, 'assets/verichar-account.js'), 'utf8');
     const { document, byId } = makeDom(html);
     const auth = createSoftAuthenticator();
 
     let signedIn = false;
+    let steppedUp = false;
     const fetched = [];
     const fetchMock = async (url, init = {}) => {
       const p = new URL(url).pathname;
@@ -128,7 +131,7 @@ describe('web DOM runtime: passkey-only sign-in on account.html and charity.html
       if (p === '/v1/account/security') {
         if (!signedIn) return resp(401, { error: 'account_session_required' });
         return resp(200, {
-          account: { id: 'acc-1', role: 'charity', address: null, walletLinked: false, signInContact: { sentTo: 'c***@org' } },
+          account: { id: 'acc-1', role: testStepUp ? 'donor' : 'charity', address: null, walletLinked: false, signInContact: { sentTo: 'c***@org' } },
           session: { passcodeOk: true, secondFactorOk: true, expiresAt: '2027-01-01T13:00:00Z', stepUpFresh: true },
           passcode: { set: true },
           secondFactor: { enabled: true, email: true, emailAvailable: true },
@@ -138,6 +141,24 @@ describe('web DOM runtime: passkey-only sign-in on account.html and charity.html
       }
       if (p === '/v1/account/security/webauthn/signin/options') {
         return resp(200, { challengeId: '11111111-1111-4111-8111-111111111111', publicKey: { challenge: randomBytes(32).toString('base64url'), rpId: 'verichar.net', timeout: 120000, userVerification: 'required' } });
+      }
+      if (testStepUp && p === '/v1/account/security/webauthn/register/options') {
+        if (!steppedUp) return resp(403, { error: 'passkey_step_up_required' });
+        return resp(200, { challengeId: '33333333-3333-4333-8333-333333333333', publicKey: {
+          challenge: randomBytes(32).toString('base64url'), rp: { id: 'verichar.net', name: 'VeriChar' },
+          user: { id: randomBytes(16).toString('base64url'), name: 'donor', displayName: 'donor' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+        } });
+      }
+      if (testStepUp && p === '/v1/account/security/webauthn/step-up/options') {
+        return resp(200, { challengeId: '44444444-4444-4444-8444-444444444444', publicKey: {
+          challenge: randomBytes(32).toString('base64url'), rpId: 'verichar.net', timeout: 120000,
+          allowCredentials: [{ type: 'public-key', id: auth.credentialId }],
+        } });
+      }
+      if (testStepUp && p === '/v1/account/security/webauthn/step-up/verify') {
+        steppedUp = true;
+        return resp(200, { steppedUp: true });
       }
       if (p === '/v1/account/security/webauthn/signin/verify') {
         signedIn = true;
@@ -202,9 +223,31 @@ describe('web DOM runtime: passkey-only sign-in on account.html and charity.html
     assert.equal(byId.get('signinCard').hidden, true, 'sign-in card hidden after passkey sign-in');
     assert.equal(byId.get('accountPasskeyGate').hidden, true, 'no second passkey prompt');
     assert.equal(byId.get('securityCards').hidden, false, 'security cards open immediately');
-  });
+    if (!testStepUp) return;
 
-  it('charity.html: defaults to Passkey tab with NO EIN, signs in via passkey -> /v1/charity/account/session, and falls back on cancel', async () => {
+    let creates = 0;
+    sandbox.navigator.credentials.create = async () => {
+      creates += 1;
+      const e = new Error('cancelled'); e.name = 'NotAllowedError'; throw e;
+    };
+    nextGetMode = 'cancel';
+    await byId.get('donorPasskeyAddBtn').trigger('click');
+    assert.equal(steppedUp, false);
+    assert.equal(creates, 0, 'cancelled confirmation does not create a passkey');
+    assert.equal(fetched.filter((q) => q.path === '/v1/account/security/webauthn/register/options').length, 1);
+
+    nextGetMode = 'ok';
+    await byId.get('donorPasskeyAddBtn').trigger('click');
+    assert.equal(steppedUp, true, 'fresh passkey check completed');
+    assert.equal(fetched.filter((q) => q.path === '/v1/account/security/webauthn/register/options').length, 3);
+    assert.equal(creates, 1, 'creation starts only after the fresh check');
+  }
+
+  it('charity.html: defaults to Passkey tab with NO EIN, signs in via passkey -> /v1/charity/account/session, and falls back on cancel', () => charityScenario('signin'));
+  it('charity.html: signing out of a passkey session also signs out of the account', () => charityScenario('signOut'));
+  it('charity.html: switching a passkey session to wallet sign-in also signs out of the account', () => charityScenario('useWallet'));
+  it('charity.html: signing out of a wallet session leaves the account session alone', () => charityScenario('wallet'));
+  async function charityScenario(mode) {
     const html = fs.readFileSync(path.join(ROOT, 'web/charity.html'), 'utf8');
     const scripts = [...html.matchAll(/<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)];
     assert.ok(scripts.length >= 1, 'charity.html inline script present');
@@ -234,7 +277,7 @@ describe('web DOM runtime: passkey-only sign-in on account.html and charity.html
       if (p === '/v1/charity/account/session') {
         portalSignedIn = true;
         return resp(201, {
-          session: { expiresAt: '2027-01-01T14:00:00Z', address: 'rCharity1111111111111111111111111', network: 'testnet', authMethod: 'account' },
+          session: { expiresAt: '2027-01-01T14:00:00Z', address: 'rCharity1111111111111111111111111', network: 'testnet', authMethod: mode === 'wallet' ? 'wallet' : 'account' },
           charity: { id: 'c-1', organizationName: 'Passkey Relief Foundation', status: 'verified', canListNeeds: true, canPublish: true },
         });
       }
@@ -302,5 +345,13 @@ describe('web DOM runtime: passkey-only sign-in on account.html and charity.html
     const bridgeCall = fetched.find((f) => f.path === '/v1/charity/account/session');
     assert.ok(bridgeCall, 'called /v1/charity/account/session');
     assert.deepEqual(bridgeCall.body, {}, 'zero EIN sent');
-  });
+    if (mode === 'signin') return;
+
+    await byId.get(mode === 'useWallet' ? 'useWallet' : 'signOut').trigger('click');
+    const logouts = fetched.filter((q) => q.path === '/v1/account/session/logout' || q.path === '/v1/charity/session/logout');
+    assert.deepEqual(logouts.map((q) => q.path), mode === 'wallet'
+      ? ['/v1/charity/session/logout']
+      : ['/v1/account/session/logout', '/v1/charity/session/logout']);
+    assert.ok(logouts.every((q) => q.method === 'POST'));
+  }
 });

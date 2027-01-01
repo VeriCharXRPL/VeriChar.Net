@@ -154,6 +154,7 @@ function createCharityPortalRoutes({
   portalUrl = 'https://verichar.net/charity',
   loadAccountSession = null,
   loadAccountSessionFromRequest = null,
+  isAccountSessionFamilyLive = null,
   revokeAccountSession = null,
   production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
   corsOrigins = null,
@@ -309,16 +310,27 @@ function createCharityPortalRoutes({
    * Shared tail of every sign-in: store a hashed session token and answer 201.
    * authMethod 'wallet' records wallet-proof evidence for the reviewer checklist.
    */
-  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs }) {
+  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs, accountId = null, accountSessionFamily = null }) {
     const token = createSessionToken();
     const expiresAt = new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString();
     try {
       await portalStore.createSession({
         tokenHash: hashSessionToken(token), applicationId: application.id, address, expiresAt, authMethod,
+        ...(authMethod === 'account' ? { accountId, accountSessionFamily } : {}),
       });
     } catch {
       console.error('Charity session could not be stored.');
       return sendJson(response, 503, { error: 'charity_portal_unavailable' });
+    }
+    // Close the race with an account logout or deletion that happened while this session was being created.
+    if (authMethod === 'account') {
+      let live = false;
+      try { live = typeof isAccountSessionFamilyLive === 'function' && await isAccountSessionFamilyLive(accountId, accountSessionFamily); }
+      catch { live = false; }
+      if (!live) {
+        try { await portalStore.revokeSession(hashSessionToken(token), now()); } catch { /* reads also reject it */ }
+        return sendJson(response, 401, { error: 'session_expired_or_invalid' });
+      }
     }
     if (authMethod === 'wallet' && onWalletProof) {
       // Evidence for the reviewer checklist: this account proved control for this EIN.
@@ -365,7 +377,9 @@ function createCharityPortalRoutes({
     }
     const nowMs = now();
     const session = await portalStore.getSession(hashSessionToken(token), nowMs);
-    if (!session) {
+    if (!session || (session.authMethod === 'account'
+        && !(typeof isAccountSessionFamilyLive === 'function'
+          && await isAccountSessionFamilyLive(session.accountId, session.accountSessionFamily)))) {
       sendJson(response, 401, { error: 'session_expired_or_invalid' });
       return null;
     }
@@ -475,11 +489,17 @@ function createCharityPortalRoutes({
     } catch (error) {
       return sendBridgeError(sendJson, response, error);
     }
+    const source = await loadAccountSession(accountToken, request);
+    if (!source || !source.session || !source.session.familyId) {
+      return sendJson(response, 401, { error: 'session_expired_or_invalid' });
+    }
     return establishSession(request, response, {
       application: bridged.application,
       privateData: bridged.privateData,
       address: bridged.session.address,
       authMethod: 'account',
+      accountId: bridged.session.accountId,
+      accountSessionFamily: source.session.familyId,
       nowMs: now(),
     });
   }

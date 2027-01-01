@@ -156,6 +156,7 @@ function createAccountSecurityRoutes({
   sendJson,
   readBody,
   store,
+  charityPortalStore = null,
   applicationDataKey = null,
   previousApplicationDataKey,
   emailSender = null,
@@ -881,6 +882,7 @@ function createAccountSecurityRoutes({
       tokenHash,
       familyId: reverifiedFamily || familyId,
       accountId: ctx.account.id,
+      passkeySignIn: !reverified && Boolean(ctx.session.passkeySignIn),
       passcodeOk: initial.passcodeOk,
       secondFactorOk: initial.secondFactorOk,
       deviceJkt: boundJkt,
@@ -1455,6 +1457,7 @@ function createAccountSecurityRoutes({
       throw error;
     }
     if (!out) return err(response, 'account_session_required', 401);
+    await revokeBridgedCharitySessions({ accountId: a.id, deleted: true }, nowMs);
     // Postgres revokes the push devices in the same transaction; this also covers a separate push store.
     await stopPush('account', a.id, 'account_deleted');
     clearSessionCookie(request, response);
@@ -2082,9 +2085,15 @@ function createAccountSecurityRoutes({
     await finishCredentialChange(ctx, patch);
     return sendJson(response, 201, { credential: presentPasskey(out.credential), ...rotated });
   }
+  // A passkey sign-in lets the person view their account for the same short window.
+  // Every change still requires its own check in requirePasskeySettingsStepUp.
+  function passkeySignInViewFresh(session) {
+    return Boolean(session && session.passkeySignIn && recentStamp(session.signedInAt));
+  }
+
   async function handlePasskeyList(request, response) {
     const ctx = await requireLinkSession(request, response); if (!ctx) return;
-    if (!(await requirePasskeySettingsStepUp(ctx, response))) return;
+    if (!passkeySignInViewFresh(ctx.session) && !(await requirePasskeySettingsStepUp(ctx, response))) return;
     return sendJson(response, 200, { credentials: (await store.listWebauthnCredentials(ctx.account.id)).map(presentPasskey) });
   }
   async function handlePasskeyRevoke(request, response) {
@@ -2188,23 +2197,24 @@ function createAccountSecurityRoutes({
       return err(response, 'webauthn_challenge_invalid', 400, { note: 'That passkey request expired or was already used. Try again.' });
     }
     const challengeHash = Buffer.from(consumed.challengeHash, 'hex');
-    // Uniform answer for unknown, revoked, locked, or invalid credentials so callers cannot enumerate accounts.
+    // Uniform answer for unknown, revoked, rate-limited, or invalid credentials so callers cannot enumerate accounts.
     const failed = () => err(response, 'passkey_signin_failed', 403);
-    const credId = body.credential && typeof body.credential.id === 'string' && /^[A-Za-z0-9_-]{22,1364}$/.test(body.credential.id) ? body.credential.id : null;
+    const givenId = body.credential && typeof body.credential.id === 'string' ? body.credential.id : '';
+    // Applied before the lookup, with the same threshold whether or not the credential exists.
+    if (!limiter.hit('wa-signin-cred:' + sha256(givenId), 15).allowed) return failed();
+    const credId = /^[A-Za-z0-9_-]{22,1364}$/.test(givenId) ? givenId : null;
     const stored = credId ? await store.getWebauthnCredential(credId) : null;
     if (!stored || stored.revokedAt) return failed();
     const account = await store.getAccountById(stored.accountId);
     if (!account || account.deletedAt) return failed();
-    if (!limiter.hit('wa-signin-acct:' + account.id, 15).allowed) return err(response, 'rate_limited', 429);
-    const slot = await store.reservePasscodeAttempt(account.id, sec.PASSCODE_LOCKOUT_POLICY, nowMs);
-    if (!slot.allowed) return failed();
+    if (!limiter.hit('wa-signin-acct:' + account.id, 15).allowed) return failed();
+    // Discoverable sign-in must return the account's user handle.
     const uh = body.credential.response && body.credential.response.userHandle;
-    if (uh !== undefined && uh !== null && uh !== '') {
-      if (typeof uh !== 'string') return failed();
-      const expectedUh = Buffer.from(webauthnUserId(account.id), 'utf8');
-      const givenUh = Buffer.from(uh, 'utf8');
-      if (givenUh.length !== expectedUh.length || !timingSafeEqual(givenUh, expectedUh)) return failed();
-    }
+    if (typeof uh !== 'string' || uh.length === 0) return failed();
+    if (!timingSafeEqual(
+      createHash('sha256').update(uh, 'utf8').digest(),
+      createHash('sha256').update(webauthnUserId(account.id), 'utf8').digest()
+    )) return failed();
     let out;
     try { out = wa.verifyAssertion(body.credential, { challengeHash, config: cfg, stored }); } catch (e) {
       if (e instanceof wa.WebAuthnError) return failed();
@@ -2213,7 +2223,6 @@ function createAccountSecurityRoutes({
     if (!(await store.updateWebauthnCounter(stored.credentialId, { accountId: account.id, expected: stored.signCount, next: out.signCount, backedUp: out.backedUp }, nowMs))) {
       return failed();
     }
-    await store.clearPasscodeFailures(account.id, nowMs);
     const freshAccount = (await store.getAccountById(account.id)) || account;
 
     let deviceJkt = null;
@@ -2234,6 +2243,7 @@ function createAccountSecurityRoutes({
       tokenHash,
       familyId: randomUUID(),
       accountId: freshAccount.id,
+      passkeySignIn: true,
       passcodeOk: true,
       secondFactorOk: true,
       deviceJkt,
@@ -2247,11 +2257,11 @@ function createAccountSecurityRoutes({
       absoluteExpiresAt: absMs,
       expiresAt: expMs,
     });
+    // Adding or removing passkeys still needs a fresh passkey check.
     await store.updateSession(tokenHash, {
       passcodeOk: true,
       secondFactorOk: true,
       steppedUpAt: nowMs,
-      passkeySteppedUpAt: nowMs,
     });
     if (response && !deviceJkt) setSessionCookie(request, response, token);
     return sendJson(response, 200, {
@@ -2275,10 +2285,22 @@ function createAccountSecurityRoutes({
     });
   }
 
+  async function revokeBridgedCharitySessions(filter, at = now()) {
+    if (charityPortalStore && typeof charityPortalStore.revokeBridgedSessions === 'function') {
+      await charityPortalStore.revokeBridgedSessions(filter, at);
+    }
+  }
+
   async function handleLogout(request, response) {
     const ext = extractToken(request, 'authorization');
     if (ext.csrfFailed) return err(response, 'csrf_check_failed', 403);
-    if (ext.token) { await store.endSessionHandoff(sha256(ext.token), now()); await stopPush('session', sha256(ext.token), 'logout'); }
+    if (ext.token) {
+      const hash = sha256(ext.token);
+      const s = await store.getSession(hash);
+      await store.endSessionHandoff(hash, now());
+      if (s) await revokeBridgedCharitySessions({ accountId: s.accountId, familyId: s.familyId || null });
+      await stopPush('session', hash, 'logout');
+    }
     clearSessionCookie(request, response);
     clearSiteData(response);
     return sendJson(response, 200, { signedOut: true });
@@ -2370,6 +2392,7 @@ function createAccountSecurityRoutes({
       const keepCurrent = body.keepCurrent === true;
       const nowMs = now();
       const revokedCount = await store.revokeAccountSessions(ctx.account.id, { exceptTokenHash: keepCurrent ? ctx.tokenHash : null }, nowMs);
+      await revokeBridgedCharitySessions({ accountId: ctx.account.id, ...(keepCurrent && ctx.session.familyId ? { exceptFamilyId: ctx.session.familyId } : {}) }, nowMs);
       if (!keepCurrent) {
         await stopPush('account', ctx.account.id, 'logout_all');
         clearSessionCookie(q, r);
@@ -2377,7 +2400,7 @@ function createAccountSecurityRoutes({
       }
       return sendJson(r, 200, { signedOutAll: !keepCurrent, revokedOthers: keepCurrent, revokedCount });
     },
-    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
+    'GET /v1/account/security': async (q, r) => { const ctx = await requireSession(q, r); if (!ctx) return; if (!passkeySignInViewFresh(ctx.session) && !(await requirePasskeySettingsStepUp(ctx, r))) return; sendJson(r, 200, { session: { passcodeOk: ctx.session.passcodeOk, secondFactorOk: ctx.session.secondFactorOk, expiresAt: ctx.session.expiresAt, steppedUpAt: ctx.session.steppedUpAt || null, stepUpFresh: linkStepUpFresh(ctx) }, ...(await statusView(ctx.account)) }); },
     'GET /v1/account/passcode/kdf': handleKdf,
     'POST /v1/account/passcode': handlePasscodeSet,
     'POST /v1/account/passcode/rotate': handlePasscodeRotate,
@@ -2479,11 +2502,16 @@ function createAccountSecurityRoutes({
     }
     return null;
   };
+  handleAccount.isAccountSessionFamilyLive = async (accountId, familyId) => {
+    if (!accountId || !familyId) return false;
+    return store.isAccountSessionFamilyLive(accountId, familyId);
+  };
   handleAccount.revokeAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;
     const ctx = await loadSession(token, request, { viaCookie: false });
     if (!ctx || ctx.authError || ctx.account.role !== 'charity') return false;
     await store.revokeSession(ctx.tokenHash, now());
+    await revokeBridgedCharitySessions({ accountId: ctx.account.id, familyId: ctx.session.familyId || null });
     await stopPush('session', ctx.tokenHash, 'logout');
     return true;
   };

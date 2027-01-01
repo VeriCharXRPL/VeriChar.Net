@@ -208,18 +208,33 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
 
   return {
     kind: 'memory',
-    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet' }) {
+    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet', accountId = null, accountSessionFamily = null }) {
       const nowMs = now();
       if (sessionGuard && !sessionGuard(applicationId)) throw new Error('member_not_found');
       for (const [hash, s] of sessions) if (Date.parse(s.expiresAt) < nowMs) sessions.delete(hash);
       if (sessions.has(tokenHash)) throw new Error('session already exists');
       if (!['wallet', 'email', 'account'].includes(authMethod)) throw new Error('invalid auth method');
-      sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null, authMethod });
+      sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null, authMethod, accountId, accountSessionFamily });
     },
     async getSession(tokenHash, nowMs = now()) {
       const s = sessions.get(tokenHash);
       if (!s || s.revokedAt || Date.parse(s.expiresAt) <= nowMs) return null;
-      return { applicationId: s.applicationId, address: s.address, expiresAt: s.expiresAt, authMethod: s.authMethod };
+      return {
+        applicationId: s.applicationId, address: s.address, expiresAt: s.expiresAt, authMethod: s.authMethod,
+        ...(s.authMethod === 'account' ? { accountId: s.accountId || null, accountSessionFamily: s.accountSessionFamily || null } : {}),
+      };
+    },
+    async revokeBridgedSessions({ accountId, familyId = null, exceptFamilyId = null, deleted = false }, nowMs = now()) {
+      if (!accountId) return 0;
+      let n = 0;
+      for (const [hash, s] of sessions) {
+        if (s.authMethod !== 'account' || s.accountId !== accountId) continue;
+        if (familyId && s.accountSessionFamily !== familyId) continue;
+        if (exceptFamilyId && s.accountSessionFamily === exceptFamilyId) continue;
+        if (deleted) { sessions.delete(hash); n += 1; }
+        else if (!s.revokedAt) { s.revokedAt = iso(nowMs); n += 1; }
+      }
+      return n;
     },
     async revokeSession(tokenHash, nowMs = now()) {
       const s = sessions.get(tokenHash);
@@ -672,9 +687,17 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
 
   return {
     kind: 'postgres',
-    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet' }) {
+    async createSession({ tokenHash, applicationId, address, expiresAt, authMethod = 'wallet', accountId = null, accountSessionFamily = null }) {
       const db = getPool();
       await db.query('DELETE FROM charity_sessions WHERE expires_at < now() - interval \'1 day\'');
+      if (accountId) {
+        await db.query(
+          `INSERT INTO charity_sessions (token_hash, application_id, xrpl_account, expires_at, auth_method, account_id, account_session_family)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [tokenHash, applicationId, address, iso(expiresAt), authMethod, accountId, accountSessionFamily]
+        );
+        return;
+      }
       await db.query(
         `INSERT INTO charity_sessions (token_hash, application_id, xrpl_account, expires_at, auth_method)
          VALUES ($1, $2, $3, $4, $5)`,
@@ -683,7 +706,7 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     },
     async getSession(tokenHash, nowMs = Date.now()) {
       const { rows } = await getPool().query(
-        `SELECT application_id, xrpl_account, expires_at, auth_method FROM charity_sessions
+        `SELECT * FROM charity_sessions
          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
         [tokenHash, iso(nowMs)]
       );
@@ -693,7 +716,20 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         address: rows[0].xrpl_account,
         expiresAt: iso(rows[0].expires_at),
         authMethod: rows[0].auth_method,
+        ...(rows[0].auth_method === 'account' ? { accountId: rows[0].account_id || null, accountSessionFamily: rows[0].account_session_family || null } : {}),
       };
+    },
+    async revokeBridgedSessions({ accountId, familyId = null, exceptFamilyId = null, deleted = false }, nowMs = Date.now()) {
+      if (!accountId) return 0;
+      const { rowCount } = await getPool().query(
+        (deleted ? 'DELETE FROM charity_sessions' : 'UPDATE charity_sessions SET revoked_at = $4')
+        + ` WHERE account_id = $1 AND auth_method = 'account'
+            AND ($2::uuid IS NULL OR account_session_family = $2::uuid)
+            AND ($3::uuid IS NULL OR account_session_family IS DISTINCT FROM $3::uuid)`
+        + (deleted ? '' : ' AND revoked_at IS NULL'),
+        deleted ? [accountId, familyId, exceptFamilyId] : [accountId, familyId, exceptFamilyId, iso(nowMs)]
+      );
+      return rowCount;
     },
     async revokeSession(tokenHash, nowMs = Date.now()) {
       const { rowCount } = await getPool().query(
