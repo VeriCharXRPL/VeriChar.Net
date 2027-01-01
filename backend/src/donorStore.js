@@ -267,15 +267,17 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
       const r = requests.get(id);
       if (r) r.payloadUuid = payloadUuid;
     },
-    async releaseReservation(id, nowMs = now()) {
+    async releaseReservation(id, nowMs = now(), { onlyUnsigned = false } = {}) {
       const r = requests.get(id);
-      if (!r || r.status !== 'started') return;
+      if (!r || r.status !== 'started') return false;
+      if (onlyUnsigned && (r.noLlsPending === true || r.signedTxHash != null || (r.method === 'xaman' && r.lastLedgerSequence != null))) return false;
       const created = Date.parse(r.createdAt);
       const current = Date.parse(r.expiresAt);
       const next = Math.min(current, Math.max(created + 1, nowMs));
       r.expiresAt = iso(next);
       r.noLlsPending = false;
       r.xamanHold = false;
+      return true;
     },
     hasGiftRequestsForNeed(needId) {
       for (const r of requests.values()) if (r.needId === needId) return true;
@@ -651,15 +653,20 @@ function createPgDonorStore({ pool } = {}) {
     async setPayload(id, payloadUuid) {
       await getPool().query('UPDATE donor_gift_requests SET payload_uuid = $2 WHERE id = $1', [id, payloadUuid]);
     },
-    async releaseReservation(id, nowMs = Date.now()) {
-      await getPool().query(
+    async releaseReservation(id, nowMs = Date.now(), { onlyUnsigned = false } = {}) {
+      const { rowCount } = await getPool().query(
         `UPDATE donor_gift_requests
          SET expires_at = GREATEST(created_at + interval '1 millisecond', LEAST(expires_at, $2::timestamptz)),
              no_lls_pending = false,
              xaman_hold = false
-         WHERE id = $1 AND status = 'started'`,
-        [id, iso(nowMs)]
+         WHERE id = $1 AND status = 'started'
+           AND ($3::boolean = false OR (
+             no_lls_pending = false AND signed_tx_hash IS NULL
+             AND (method <> 'xaman' OR last_ledger_sequence IS NULL)
+           ))`,
+        [id, iso(nowMs), onlyUnsigned]
       );
+      return rowCount === 1;
     },
     async getRequest(id) {
       const { rows } = await getPool().query('SELECT * FROM donor_gift_requests WHERE id = $1', [id]);

@@ -331,12 +331,15 @@ function parseCompleteLedgers(text) {
   return ranges;
 }
 
-async function historyCovers(client, fromIndex) {
+async function historyCovers(client, fromIndex, throughIndex = null) {
   if (!Number.isInteger(fromIndex) || fromIndex < 1) return false;
+  if (throughIndex !== null && (!Number.isInteger(throughIndex) || throughIndex < fromIndex)) return false;
   const info = await client.request({ command: 'server_info' });
   const ranges = parseCompleteLedgers(info.result?.info?.complete_ledgers);
   if (!ranges) return false;
-  const end = await validatedLedgerIndex(client);
+  const validated = await validatedLedgerIndex(client);
+  if (throughIndex !== null && throughIndex > validated) return false;
+  const end = throughIndex === null ? validated : throughIndex;
   let cursor = fromIndex;
   const sorted = ranges.slice().sort((a, b) => a[0] - b[0]);
   for (const [a, b] of sorted) {
@@ -408,7 +411,7 @@ function createDeliveryLedger({ openClient }) {
     }),
     lastKnownValidatedLedgerIndex: () => lastKnown,
     validatedAccountSequence: (account) => withClient((c) => validatedAccountSequence(c, account)),
-    historyCovers: (fromIndex) => withClient((c) => historyCovers(c, fromIndex)),
+    historyCovers: (fromIndex, throughIndex = null) => withClient((c) => historyCovers(c, fromIndex, throughIndex)),
     ticketExists: (account, ticketSequence) => withClient((c) => ticketExists(c, account, ticketSequence)),
     listEscrowsOwnedBy: (owner, opts) => withClient((c) => listEscrowsOwnedBy(c, owner, opts)),
     accountSettings: (address) => withClient((c) => accountSettings(c, address)),

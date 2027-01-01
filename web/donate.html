@@ -503,7 +503,13 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
   const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
-  const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—');
+  const fmtTime = (iso) => {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    const today = new Date();
+    if (Number.isFinite(d.getTime()) && (d.getFullYear() !== today.getFullYear() || d.getMonth() !== today.getMonth() || d.getDate() !== today.getDate())) return fmtDateTime(iso);
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  };
   const short = (a) => (a && a.length > 14 ? a.slice(0, 6) + '…' + a.slice(-5) : a || '—');
   const xrpFmt = (s) => { const n = Number(s); return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) + ' XRP' : '—'; };
   // M6: a need's stored dollar invoice total ("$250.00"); its XRP total shows on hover or keyboard focus.
@@ -918,7 +924,7 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
   function renderSign(p) {
     $('#signArea').savedGift = p;
-    const held = `<p class="note">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
+    const held = `<p class="note" id="heldUntil">Held for you until ${esc(fmtTime(p.heldUntil))}.</p>`;
     if (p.method === 'xaman' && p.xaman) {
       $('#signArea').innerHTML = lockHtml(p) + `<div class="step" style="margin-top:14px"><div class="h4"><i>1</i>Sign in Xaman</div>
         <ol class="nums"><li class="only-desktop">Scan this code with the Xaman app on your phone.</li><li class="only-mobile">Tap “Open Xaman”.</li><li>Check the amount, the vendor, and the gift tag, then slide to sign. Xaman sends it to the ledger from your phone.</li></ol>
@@ -1080,7 +1086,16 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         const r = await api(`/v1/donor/gifts/${p.giftId}/finish`, { method: 'POST', body });
         if (r.status === 202) {
           const s = r.body && r.body.state;
-          showMsg(el, s === 'declined' || s === 'expired' ? 'err' : 'warn', STATE_TEXT[s] || 'Still waiting…');
+          let text = STATE_TEXT[s] || 'Still waiting…';
+          if (s === 'waiting_for_ledger' && p.method === 'xaman' && r.body.heldUntil) {
+            const area = $('#signArea');
+            if (area && area.savedGift && area.savedGift.giftId === p.giftId) {
+              const held = $('#heldUntil');
+              if (held) held.textContent = 'Held for you until ' + fmtTime(r.body.heldUntil) + '.';
+            }
+            if (r.body.signedPendingHold === true) text = 'Still waiting…';
+          }
+          showMsg(el, s === 'declined' || s === 'expired' ? 'err' : 'warn', text);
           if (s === 'declined' || s === 'expired') { stopXamanWatch(); store.del(PENDING_KEY); return undefined; }
           if (s !== 'waiting_for_ledger' && i + 1 >= attempts) return undefined;
           await sleep(3000);

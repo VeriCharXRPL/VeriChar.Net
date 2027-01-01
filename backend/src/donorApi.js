@@ -533,9 +533,12 @@ function createDonorRoutes({
     return false;
   }
 
+  function signedPendingHold(rec) {
+    return Boolean(rec && rec.method === 'xaman' && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence)) && Number.isInteger(rec.cancelAfter));
+  }
+
   function heldUntilOf(rec) {
-    const signedPending = rec && (rec.noLlsPending === true || Number.isInteger(rec.lastLedgerSequence));
-    if (rec && rec.method === 'xaman' && signedPending && Number.isInteger(rec.cancelAfter)) {
+    if (signedPendingHold(rec)) {
       return new Date(fromXrplTime(rec.cancelAfter)).toISOString();
     }
     return rec.expiresAt;
@@ -659,7 +662,7 @@ function createDonorRoutes({
           found = { hash: facts.hash };
         }
       }
-      if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: heldUntilOf(reqRecord), ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
+      if (found.state) return sendJson(response, 202, { network: NETWORK, state: found.state, heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     }
     if (!ledgerAllowed(response)) return undefined;
     let created;
@@ -709,7 +712,7 @@ function createDonorRoutes({
         endGiftCookie();
         return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: dropped, ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
       }
-      if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), payloadResolved: true });
+      if (!created) return sendJson(response, 202, { network: NETWORK, state: 'waiting_for_ledger', heldUntil: heldUntilOf(reqRecord), signedPendingHold: signedPendingHold(reqRecord), payloadResolved: true });
     }
     // Signed by another wallet: release only if this is still this request's own transaction.
     async function rejectWrongOwner(extra) {

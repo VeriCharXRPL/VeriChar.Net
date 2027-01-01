@@ -98,9 +98,17 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     return 'released';
   }
 
+  // Finish may record a signed transaction after reconcile read the payload.
+  // Only release if the stored row still has no signed facts.
+  async function releaseUnsigned(reqRecord) {
+    if (typeof donorStore.releaseReservation !== 'function') return 'pending';
+    const released = await donorStore.releaseReservation(reqRecord.id, now(), { onlyUnsigned: true });
+    return released === true ? 'released' : 'pending';
+  }
+
   async function releaseAtNormalExpiry(reqRecord) {
     if (!normalExpiryReached(reqRecord)) return 'pending';
-    return release(reqRecord);
+    return releaseUnsigned(reqRecord);
   }
 
   // docs.xaman.dev payload get: a payload that cannot be fetched returns null.
@@ -162,9 +170,17 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     if (!Number.isInteger(lls) || !ledger || typeof ledger.validatedLedgerIndex !== 'function') return 'pending';
     const current = await ledger.validatedLedgerIndex();
     if (current >= lls) {
+      let covered = false;
+      try {
+        if (typeof ledger.historyCovers === 'function' && Number.isInteger(reqRecord.startLedgerIndex)) {
+          covered = await ledger.historyCovers(reqRecord.startLedgerIndex, lls);
+        }
+      } catch {
+        throw new LedgerUnavailable('testnet_unavailable');
+      }
       const again = await linkByHash(reqRecord, hash);
       if (again) return again;
-      return release(reqRecord);
+      return covered === true ? release(reqRecord) : 'pending';
     }
     return 'pending';
   }
@@ -224,12 +240,19 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
         }
         return releaseAtNormalExpiry(reqRecord);
       }
-      if (found.state === 'waiting_for_signature') return releaseAtNormalExpiry(reqRecord);
+      if (found.state === 'waiting_for_signature') {
+        if (signedFactsRecorded(reqRecord) || Number.isInteger(reqRecord.lastLedgerSequence)) {
+          const stored = await storedSigned(reqRecord);
+          return stored || 'pending';
+        }
+        return releaseAtNormalExpiry(reqRecord);
+      }
       if (found.state === 'wrong_network' || found.state === 'wrong_account' || found.state === 'tx_failed') {
         if (signedFactsRecorded(reqRecord) && found.state === 'tx_failed') {
           const stored = await storedSigned(reqRecord);
           if (stored) return stored;
         }
+        if (!signedFactsRecorded(reqRecord)) return releaseUnsigned(reqRecord);
         return release(reqRecord);
       }
 
@@ -267,8 +290,7 @@ function createNoLlsReconciler({ donorStore, deliveryStore, ledger, xamanClient,
     if (Number.isSafeInteger(closeTime) && Number.isInteger(reqRecord.cancelAfter) && closeTime > reqRecord.cancelAfter) {
       const again = await linkIfPresent(reqRecord);
       if (again) return again;
-      if (typeof donorStore.releaseReservation === 'function') await donorStore.releaseReservation(reqRecord.id, now());
-      return 'released';
+      return releaseUnsigned(reqRecord);
     }
     return 'pending';
   }

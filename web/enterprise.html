@@ -4645,7 +4645,8 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
         var r = await api('/v1/enterprise/grants/' + encodeURIComponent(g.id) + '/finish', { method: 'POST', body: {} });
         if (r.status === 202) {
           var s = r.body && r.body.state;
-          msg('#fundGrantMsg', s === 'declined' || s === 'expired' ? 'err' : 'warn', STATE_TEXT[s] || 'Still waiting…');
+          var longHold = s === 'waiting_for_ledger' && r.body.signedPendingHold === true;
+          msg('#fundGrantMsg', s === 'declined' || s === 'expired' ? 'err' : 'warn', longHold ? 'Still waiting…' : (STATE_TEXT[s] || 'Still waiting…'));
           if (s === 'declined' || s === 'expired') { forgetPending(); return; }
           if (i + 1 < attempts) { await sleep(3000); continue; }
           return;
