@@ -46,7 +46,7 @@ describe('migration 027 file and runner', () => {
   it('the migration runner discovers and applies 027 after 026', async () => {
     const queries = [];
     const recorded = [];
-    const pool = { query: async (sql, params) => { if (sql.startsWith('INSERT INTO schema_migrations')) { recorded.push(params[0]); return { rows: [] }; } if (sql.startsWith('DO $$') && sql.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) return { rows: [] }; if (!/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql)) queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => {} };
+    const pool = { query: async (sql, params) => { if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] }; if (sql.startsWith('INSERT INTO schema_migrations')) { recorded.push(params[0]); return { rows: [] }; } if (sql.startsWith('DO $$') && sql.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) return { rows: [] }; if (!/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql)) queries.push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => {} };
     const applied = await runMigrations({ pool, log: () => {} });
     assert.ok(applied.includes(FILE_027));
     assert.ok(applied.indexOf(FILE_027) > applied.indexOf('026_registry_sync_record_counts.sql'));

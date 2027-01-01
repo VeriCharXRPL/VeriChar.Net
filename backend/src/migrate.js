@@ -35,21 +35,19 @@ function preserveClearedDestinationTags(sql) {
     .replace(notNull, () => 'DO $$ BEGIN IF NOT ' + upgraded + ' THEN ' + notNull + ' END IF; END $$;');
 }
 
-// Databases upgraded before the ledger existed are recognized once by the 046 constraint,
+// A missing 046 ledger row is recovered from the 046 constraint,
 // or by a nullable destination_tag together with a cleared destination tag.
 const INIT_LEDGER = `DO $$
 DECLARE
   deleted BOOLEAN;
 BEGIN
-  IF to_regclass('schema_migrations') IS NOT NULL
-     AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass('schema_migrations')
-                 AND c.relnamespace = current_schema()::regnamespace) THEN
-    RETURN;
+  IF NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema() AND c.relname = 'schema_migrations') THEN
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      filename   TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   END IF;
-  CREATE TABLE IF NOT EXISTS schema_migrations (
-    filename   TEXT PRIMARY KEY,
-    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  );
   IF to_regclass('charity_needs') IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('charity_needs')
                AND attname = 'destination_tag' AND NOT attisdropped AND NOT attnotnull) THEN
@@ -64,6 +62,75 @@ BEGIN
     END IF;
   END IF;
 END $$`;
+
+
+// Return top-level SQL statements with their positions, ignoring comments, strings and dollar quotes.
+function statements(sql) {
+  const out = [];
+  let start = 0, i = 0;
+  while (i < sql.length) {
+    const c = sql[i], n = sql[i + 1];
+    if (c === '-' && n === '-') {
+      const e = sql.indexOf('\n', i + 2);
+      i = e < 0 ? sql.length : e + 1;
+    } else if (c === '/' && n === '*') {
+      let depth = 1; i += 2;
+      while (i < sql.length && depth) {
+        if (sql[i] === '/' && sql[i + 1] === '*') { depth++; i += 2; }
+        else if (sql[i] === '*' && sql[i + 1] === '/') { depth--; i += 2; }
+        else i++;
+      }
+    } else if (c === "'" || c === '"') {
+      const escape = c === "'" && /[eE]/.test(sql[i - 1] || '') && !/[A-Za-z0-9_]/.test(sql[i - 2] || '');
+      i++;
+      while (i < sql.length) {
+        if (escape && sql[i] === '\\') { i += 2; continue; }
+        if (sql[i] === c) {
+          if (sql[i + 1] === c) { i += 2; continue; }
+          i++; break;
+        }
+        i++;
+      }
+    } else if (c === '$' && !/[A-Za-z0-9_]/.test(sql[i - 1] || '') && /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.test(sql.slice(i, i + 100))) {
+      const tag = sql.slice(i).match(/^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/)[0];
+      const e = sql.indexOf(tag, i + tag.length);
+      i = e < 0 ? sql.length : e + tag.length;
+    } else if (c === ';') {
+      out.push({ start, end: i + 1 });
+      start = ++i;
+    } else i++;
+  }
+  if (start < sql.length) out.push({ start, end: sql.length });
+  return out.map(({ start, end }) => {
+    // Only the beginning of a statement identifies transaction control.
+    let text = sql.slice(start, end);
+    for (;;) {
+      text = text.trimStart();
+      if (text.startsWith('--')) {
+        const e = text.indexOf('\n');
+        text = e < 0 ? '' : text.slice(e + 1);
+      } else if (text.startsWith('/*')) {
+        const e = text.indexOf('*/');
+        text = e < 0 ? '' : text.slice(e + 2);
+      } else break;
+    }
+    return { start, end, text: text === ';' ? '' : text };
+  });
+}
+// Files with their own transaction keep their BEGIN; delay their final COMMIT until the ledger row is written.
+function migrationTransaction(sql, filename) {
+  const all = statements(sql);
+  const control = all.filter(({ text }) => /^(BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT)\b/i.test(text));
+  if (!control.length) return { sql, own: false };
+  const nonempty = all.filter(({ text }) => text);
+  if (control.length === 2 && control[0] === nonempty[0] && control[1] === nonempty[nonempty.length - 1]
+      && /^(BEGIN|START\s+TRANSACTION)\b/i.test(control[0].text)
+      && /^(COMMIT|END)\b/i.test(control[1].text)) {
+    const last = control[1];
+    return { sql: sql.slice(0, last.start) + sql.slice(last.end), own: true };
+  }
+  throw new Error('Migration ' + filename + ' must use a single enclosing transaction.');
+}
 
 /**
  * Apply every migrations/*.sql file in name order. Each file is idempotent
@@ -101,7 +168,20 @@ async function runMigrations({
       if (migrationFile === TAGS_MIGRATION && migrationFiles.includes(TAGS_CHECK_MIGRATION)) {
         migration = preserveClearedDestinationTags(migration);
       }
-      await client.query(migration);
+      const transaction = migrationTransaction(migration, migrationFile);
+      try {
+        if (!transaction.own) await client.query('BEGIN');
+        await client.query(transaction.sql);
+        await client.query('INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING', [migrationFile]);
+        await client.query('COMMIT');
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          heldError = rollbackError;
+        }
+        throw error;
+      }
       if (migrationFile === '043_pro_confidentiality_acceptances.sql') {
         // Reuse the connection that holds the migration lock: the boot pool may have only one.
         const heldClient = {
@@ -112,7 +192,6 @@ async function runMigrations({
         await require('./veriproDeletion').scrubOrphanedAcceptances(held);
         await require('./veriproDeletion').purgeExpiredConfidentiality(held);
       }
-      await client.query('INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING', [migrationFile]);
       applied.push(migrationFile);
       log(`Database migration ${migrationFile} applied.`);
     }

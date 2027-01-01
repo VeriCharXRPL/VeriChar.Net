@@ -93,7 +93,7 @@ async function fixture(t) {
   const migrate = () => runMigrations({ pool, log() {} });
   await migrate();
 
-  async function boot({ migrationPool } = {}) {
+  async function boot({ migrationPool, env: extraEnv = {}, logs = [] } = {}) {
     const instance = http.createServer((req, res) => res.end('ok'));
     const listen = instance.listen.bind(instance);
     instance.listen = (port, callback) => listen(0, callback);
@@ -107,10 +107,12 @@ async function fixture(t) {
             DATABASE_SSL: 'false',
             APPLICATION_DATA_KEY: KEY.toString('hex'),
             APPLICATION_DATA_KEY_PREVIOUS: OLD_KEY.toString('hex'),
+            RESEAL_AT_BOOT: 'true',
+            ...extraEnv,
           },
           migrate: ({ connectionString }) => runMigrations({ connectionString, pool: migrationPool, log() {} }),
           createServer: () => instance,
-          log() {},
+          log(message) { logs.push(String(message)); },
         }),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error('boot did not finish')), 15000);
@@ -236,6 +238,96 @@ describe('boot migrations and re-encryption on Postgres', { skip: !url && 'set C
     await boot();
     assert.equal(await tag(), null);
     assert.equal((await pool.query("SELECT 1 FROM schema_migrations WHERE filename='046_need_destination_tag_check.sql'")).rowCount, 1);
+  });
+
+  it('preserves cleared destination tags when the ledger exists but the 046 row is missing', async (t) => {
+    const { pool, boot } = await fixture(t);
+    const app = await insertApp(pool, legacy({ legalName: 'Sample' }));
+    const cleared = randomUUID();
+    await pool.query(
+      "INSERT INTO charity_needs (id, application_id, item, quantity, unit_price_drops, total_drops, vendor_name, vendor_address, description, listing_expires_at, cancel_after_days, destination_tag, destination_tag_source, destination_tag_assigned_at, status) VALUES ($1,$2,'Deleted',1,1,1,'Vendor',$3,'Deleted',now() + interval '5 days',7,NULL,'assigned',now(),'withdrawn')",
+      [cleared, app, WALLET]);
+    for (const drop of [false, true]) {
+      await pool.query("DELETE FROM schema_migrations WHERE filename LIKE '046%'");
+      if (drop) await pool.query('ALTER TABLE charity_needs DROP CONSTRAINT charity_needs_destination_tag_required');
+      await boot();
+      assert.equal((await pool.query('SELECT destination_tag FROM charity_needs WHERE id=$1', [cleared])).rows[0].destination_tag, null);
+      assert.equal((await pool.query("SELECT 1 FROM schema_migrations WHERE filename='046_need_destination_tag_check.sql'")).rowCount, 1);
+    }
+  });
+
+  it('commits or rolls back each migration together with its ledger row', async (t) => {
+    const { pool } = await fixture(t);
+    const fs = require('node:fs');
+    const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'vc-atomic-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const files = {
+      '900_plain.sql': "-- COMMIT;\nCREATE TABLE IF NOT EXISTS atomic_plain (id INT, note TEXT DEFAULT 'COMMIT;');\nDO $$ BEGIN PERFORM 1; END $$;\n",
+      '901_own.sql': "-- own transaction\nBEGIN;\nCREATE TABLE IF NOT EXISTS atomic_own (id INT);\nDO $body$ BEGIN PERFORM 'COMMIT;'; END $body$;\nCOMMIT;\n-- done\n",
+    };
+    for (const [name, sql] of Object.entries(files)) fs.writeFileSync(require('node:path').join(dir, name), sql);
+    await pool.query("ALTER TABLE schema_migrations ADD CONSTRAINT reject_test_migrations CHECK (filename NOT IN ('900_plain.sql','901_own.sql'))");
+    await assert.rejects(runMigrations({ pool, migrationsDirectory: dir, log() {} }), /reject_test_migrations/);
+    assert.equal((await pool.query("SELECT to_regclass('atomic_plain') AS t")).rows[0].t, null);
+
+    await pool.query('ALTER TABLE schema_migrations DROP CONSTRAINT reject_test_migrations');
+    await pool.query("ALTER TABLE schema_migrations ADD CONSTRAINT reject_test_migrations CHECK (filename <> '901_own.sql')");
+    await assert.rejects(runMigrations({ pool, migrationsDirectory: dir, log() {} }), /reject_test_migrations/);
+    assert.notEqual((await pool.query("SELECT to_regclass('atomic_plain') AS t")).rows[0].t, null);
+    assert.equal((await pool.query("SELECT to_regclass('atomic_own') AS t")).rows[0].t, null);
+    assert.deepEqual((await pool.query("SELECT filename FROM schema_migrations WHERE filename LIKE '90%' ORDER BY filename")).rows,
+      [{ filename: '900_plain.sql' }]);
+
+    await pool.query('ALTER TABLE schema_migrations DROP CONSTRAINT reject_test_migrations');
+    await runMigrations({ pool, migrationsDirectory: dir, log() {} });
+    assert.notEqual((await pool.query("SELECT to_regclass('atomic_own') AS t")).rows[0].t, null);
+    assert.deepEqual((await pool.query("SELECT filename FROM schema_migrations WHERE filename LIKE '90%' ORDER BY filename")).rows,
+      [{ filename: '900_plain.sql' }, { filename: '901_own.sql' }]);
+
+    fs.writeFileSync(require('node:path').join(dir, '902_broken.sql'), "BEGIN; CREATE TABLE IF NOT EXISTS atomic_broken (id INT); SELECT 1/0; COMMIT;");
+    await assert.rejects(runMigrations({ pool, migrationsDirectory: dir, log() {} }), /division by zero/);
+    assert.equal((await pool.query("SELECT to_regclass('atomic_broken') AS t")).rows[0].t, null);
+    assert.equal((await pool.query("SELECT 1 FROM schema_migrations WHERE filename='902_broken.sql'")).rowCount, 0);
+  });
+
+  it('does not rewrite legacy private data at boot unless re-encryption is explicitly enabled', async (t) => {
+    const { pool, boot } = await fixture(t);
+    const id = await insertApp(pool, legacy({ organizationName: 'Unchanged' }));
+    const read = async () => (await pool.query('SELECT private_data, private_nonce, private_auth_tag FROM applications WHERE id=$1', [id])).rows[0];
+    const beforeBoot = await read();
+    for (const flag of [undefined, 'false', 'TRUE', '1']) {
+      await boot({ env: { RESEAL_AT_BOOT: flag } });
+      assert.deepEqual(await read(), beforeBoot);
+    }
+    await boot({ env: { RESEAL_AT_BOOT: 'true' } });
+    assert.equal(version((await read()).private_data), 2);
+  });
+
+  it('logs only the counts of remaining legacy private data at boot', async (t) => {
+    const { pool, boot } = await fixture(t);
+    const secret = { organizationName: 'Private Organization Name' };
+    const id = await insertApp(pool, legacy(secret));
+    await insertApp(pool, legacy(secret, KEY, false));
+    await insertApp(pool, { data: Buffer.alloc(0), nonce: Buffer.alloc(0), authTag: Buffer.alloc(0) });
+    const note = legacy({ note: 'Private reviewer note' });
+    await pool.query(
+      "INSERT INTO application_review_events (application_id, event_type, note_data, note_nonce, note_auth_tag, reviewer_id) VALUES ($1,'manual_check',$2,$3,$4,'reviewer')",
+      [id, note.data, note.nonce, note.authTag]);
+    const beforeBoot = (await pool.query('SELECT * FROM applications ORDER BY id')).rows;
+
+    const logs = [];
+    await boot({ logs, env: { RESEAL_AT_BOOT: undefined, APPLICATION_DATA_KEY: undefined } });
+    assert.deepEqual(logs.filter((l) => l.startsWith('Legacy private data')), [
+      'Legacy private data remaining: 3 (applications=2, application_review_events=1, charity_xaman_requests=0, delivery_location_evidence=0).',
+    ]);
+    assert.deepEqual((await pool.query('SELECT * FROM applications ORDER BY id')).rows, beforeBoot);
+    assert.equal(logs.some((l) => l.includes('Private Organization Name') || l.includes('Private reviewer note') || l.includes(id)), false);
+
+    logs.length = 0;
+    await boot({ logs, env: { RESEAL_AT_BOOT: 'true' } });
+    assert.deepEqual(logs.filter((l) => l.startsWith('Legacy private data')), [
+      'Legacy private data remaining: 0 (applications=0, application_review_events=0, charity_xaman_requests=0, delivery_location_evidence=0).',
+    ]);
   });
 
   it('re-encrypts every stored legacy value at boot, binding applications to their rows', async (t) => {

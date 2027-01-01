@@ -87,4 +87,13 @@ async function resealLegacyPrivateData(pool, {
   return counts;
 }
 
-module.exports = { resealLegacyPrivateData };
+// Count remaining legacy values without reading or changing their contents.
+async function countLegacyPrivateData(db) {
+  const columns = STORES.map(({ table, data }) =>
+    "(SELECT count(*)::int FROM " + table + " WHERE " + data + " IS NOT NULL AND octet_length(" + data + ") > 0"
+    + " AND substring(" + data + " FROM 1 FOR 4) <> decode('56434b02', 'hex')) AS " + table);
+  const { rows } = await db.query('SELECT ' + columns.join(', '));
+  return rows[0];
+}
+
+module.exports = { resealLegacyPrivateData, countLegacyPrivateData };

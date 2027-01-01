@@ -50,13 +50,16 @@ function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainn
   return { network, ready: true, enforced: true };
 }
 
-/** Rewrite legacy sealed private data after migrations. An interrupted sweep resumes where it stopped. */
-async function resealAtBoot(databaseUrl, env, log) {
-  if (!env.APPLICATION_DATA_KEY) return;
+/** Optionally rewrite legacy private data, then log the number of legacy values that remain. */
+async function privateDataAtBoot(databaseUrl, env, log) {
   const { Pool } = require('pg');
   const appData = require('./applicationData');
-  const key = appData.getApplicationDataKey(env.APPLICATION_DATA_KEY);
-  const previousKey = appData.getPreviousApplicationDataKey(env.APPLICATION_DATA_KEY_PREVIOUS || '', key);
+  const reseal = env.RESEAL_AT_BOOT === 'true' && Boolean(env.APPLICATION_DATA_KEY);
+  let key, previousKey;
+  if (reseal) {
+    key = appData.getApplicationDataKey(env.APPLICATION_DATA_KEY);
+    previousKey = appData.getPreviousApplicationDataKey(env.APPLICATION_DATA_KEY_PREVIOUS || '', key);
+  }
   const pool = new Pool({
     connectionString: databaseUrl,
     ssl: env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true },
@@ -64,14 +67,26 @@ async function resealAtBoot(databaseUrl, env, log) {
     connectionTimeoutMillis: 10000,
   });
   try {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        await require('./resealPrivateData').resealLegacyPrivateData(pool, { key, previousKey, log });
-        return;
-      } catch (error) {
-        if (attempt >= 3) throw error;
-        await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+    const sweeper = require('./resealPrivateData');
+    if (reseal) {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await sweeper.resealLegacyPrivateData(pool, { key, previousKey, log });
+          break;
+        } catch (error) {
+          if (attempt >= 3) throw error;
+          await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+        }
       }
+    }
+    try {
+      const counts = await sweeper.countLegacyPrivateData(pool);
+      const parts = Object.entries(counts).map(([table, count]) => table + '=' + Number(count));
+      const total = Object.values(counts).reduce((sum, count) => sum + Number(count), 0);
+      log('Legacy private data remaining: ' + total + ' (' + parts.join(', ') + ').');
+    } catch (error) {
+      const code = error && error.code != null ? String(error.code) : 'unknown';
+      console.error('Legacy private data count failed: ' + code);
     }
   } finally {
     await pool.end();
@@ -91,6 +106,7 @@ async function start({
   log = console.log,
   evaluateReadiness = evaluateMainnetReadiness,
   purgeConfidentiality = null,
+  processPrivateData = privateDataAtBoot,
 } = {}) {
   // M2: fail closed before anything else (no migration, no listener) on an unready Mainnet.
   const { network } = assertMainnetStartAllowed({ env, evaluate: evaluateReadiness });
@@ -107,7 +123,7 @@ async function start({
     log('DATABASE_URL is not set; skipping database migrations.');
   }
   if (databaseUrl) {
-    await resealAtBoot(databaseUrl, env, log);
+    await processPrivateData(databaseUrl, env, log);
   }
 
   // Security headers are always on; the per-IP rate limiter is on unless RATE_LIMIT_DISABLED=true.
