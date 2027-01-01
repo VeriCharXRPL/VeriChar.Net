@@ -1,4 +1,5 @@
 'use strict';
+const { seedPgMembers, seedMemoryMember } = require('./helpers/seedVeriproMembers');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,6 +18,7 @@ if (PG_URL) {
     let pool;
     let store;
     let donors;
+    const capped = [];
     const appId = randomUUID();
     const charity = xrpl.Wallet.generate().classicAddress;
     const one = { name: 'First Pro', address: xrpl.Wallet.generate().classicAddress, id: 'pg-one-' + randomUUID() };
@@ -30,6 +32,7 @@ if (PG_URL) {
       await runMigrations({ pool, log() {} });
       store = createPgCharityPortalStore({ pool });
       donors = createPgDonorStore({ pool });
+      await seedPgMembers(pool, [one, two]);
       await pool.query(
         'INSERT INTO applications (id, kind, status, public_listing, public_name, xrpl_account, private_data, private_nonce, private_auth_tag, public_bio) ' +
         "VALUES ($1, 'charity', 'verified', TRUE, 'Private PG Charity', $2, 'd', 'n', 't', $3::jsonb)",
@@ -47,7 +50,7 @@ if (PG_URL) {
           await client.query('DELETE FROM ' + table + ' WHERE need_id IN (SELECT id FROM charity_needs WHERE application_id = $1)', [appId]);
         }
         await client.query('DELETE FROM charity_needs WHERE application_id = $1', [appId]);
-        await client.query('DELETE FROM veripro_members WHERE id = ANY($1::text[])', [[one.id, two.id]]);
+        await client.query('DELETE FROM veripro_members WHERE id = ANY($1::text[])', [[one.id, two.id, ...capped]]);
         await client.query('DELETE FROM applications WHERE id = $1', [appId]);
         await client.query('COMMIT');
       } catch (e) {
@@ -175,7 +178,9 @@ if (PG_URL) {
     });
 
     it('enforces 25 concurrent active claims per professional for charity and native jobs', async () => {
-      const p = { ...two, id: 'pg-cap-' + randomUUID() };
+      const p = { ...two, id: 'pg-cap-' + randomUUID(), address: xrpl.Wallet.generate().classicAddress };
+      await seedPgMembers(pool, [p]);
+      capped.push(p.id);
       const ids = [];
       for (let i = 0; i < 28; i++) ids.push((await create()).id);
       const results = await Promise.all(ids.slice(0, 27).map((id) => claim(id, p)));
@@ -183,10 +188,7 @@ if (PG_URL) {
       assert.deepEqual(results.filter((r) => r.conflict).map((r) => r.conflict), ['claim_limit_reached', 'claim_limit_reached']);
 
       for (const member of [one, two]) {
-        await pool.query(
-          "INSERT INTO veripro_members (id, member_role, organization_name, trade_category, jurisdiction, xrpl_address, status, public_record_source, public_record_match, public_record_id, contact_email) " +
-          "VALUES ($1,'professional','Native member','electrical','TX',$2,'verified','state_business_registry','matched',$1,'test@example.org')",
-          [member.id, member.address]);
+        assert.ok((await pool.query('SELECT 1 FROM veripro_members WHERE id = $1', [member.id])).rowCount);
       }
       // Use the same second member for native acceptance after filling that member's active claims.
       const active = Number((await pool.query("SELECT count(*) FROM charity_needs WHERE claimed_by_member_id = $1 AND status = 'open' AND id NOT IN (SELECT need_id FROM charity_need_escrows)", [two.id])).rows[0].count);

@@ -18,7 +18,13 @@ const relatedNeed = '(n.application_id = $3'
   + ' OR EXISTS (SELECT 1 FROM veripro_jobs j WHERE j.need_id = n.id'
   + ' AND (j.poster_member_id = $1 OR j.accepted_pro_id = $1)))';
 
+async function lockMemberClaims(client, id) {
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + id]);
+}
+
 async function memberDeletionPreview(client, id, { lock = false } = {}) {
+  // Serialize with claims and job posts by this member, before taking row locks.
+  if (lock) await lockMemberClaims(client, id);
   const found = await client.query(
     'SELECT id, organization_name, xrpl_address, application_id FROM veripro_members WHERE id = $1 AND deleted_at IS NULL'
       + (lock ? ' FOR UPDATE' : ''), [id]);
@@ -113,23 +119,42 @@ async function deletePgMember(client, id) {
                  AND NOT EXISTS (SELECT 1 FROM veripro_jobs j WHERE j.need_id = n.id AND j.poster_member_id = $1)))`,
     [id, addresses]);
 
+  // Keep the accepting professional's reference so they can see that the job was cancelled.
   const withdrawn = await client.query(
     `UPDATE veripro_jobs j
-        SET job_status = 'cancelled', job_title = 'Deleted', scope_summary = 'Deleted',
+        SET job_status = 'cancelled', poster_member_id = NULL, job_title = 'Deleted', scope_summary = 'Deleted',
             jurisdiction = 'Deleted', updated_at = NOW()
-      WHERE j.poster_member_id = $1 AND j.accepted_pro_id IS NULL
-        AND j.job_status IN ('open', 'cancelled')
+      WHERE j.poster_member_id = $1
+        AND j.job_status IN ('open', 'accepted', 'cancelled')
         AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = j.need_id)
         AND NOT EXISTS (SELECT 1 FROM donor_gift_requests g WHERE g.need_id = j.need_id)
+        AND NOT EXISTS (SELECT 1 FROM care_voucher_blocks c WHERE c.need_id = j.need_id)
       RETURNING j.need_id`, [id]);
+  if (m.applicationId) {
+    const unfinished = await client.query(
+      `SELECT n.id AS need_id FROM charity_needs n
+        WHERE n.application_id = $1
+          AND NOT EXISTS (SELECT 1 FROM veripro_jobs j WHERE j.need_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM donor_gift_requests g WHERE g.need_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM care_voucher_blocks c WHERE c.need_id = n.id)
+          AND EXISTS (SELECT 1 FROM applications a WHERE a.id = n.application_id AND a.kind = 'veripro_member')`,
+      [m.applicationId]);
+    withdrawn.rows.push(...unfinished.rows);
+  }
   if (withdrawn.rows.length) {
     await client.query(
       `UPDATE charity_needs
           SET status = 'withdrawn', withdrawn_at = COALESCE(withdrawn_at, NOW()),
               item = 'Deleted', description = 'Deleted', claimed_area = NULL, postal_code = NULL,
-              vendor_name = CASE WHEN vendor_address IS NOT NULL THEN 'Deleted' ELSE NULL END,
-              claimed_by_member_id = NULL, updated_at = NOW()
+              vendor_name = NULL, vendor_address = NULL, vendor_destination_tag = NULL, destination_tag = NULL,
+              claimed_by_member_id = NULL, claimed_at = NULL, updated_at = NOW()
         WHERE id = ANY($1::uuid[])`, [withdrawn.rows.map((r) => r.need_id)]);
+    for (const row of withdrawn.rows) {
+      await client.query("SELECT set_config('verichar.release_claim', $1, true)", [row.need_id]);
+      await client.query("DELETE FROM need_release_keys WHERE need_id = $1 AND role = 'vendor'", [row.need_id]);
+    }
+    await client.query("SELECT set_config('verichar.release_claim', '', true)");
   }
 
   const records = await client.query(
@@ -146,7 +171,10 @@ async function deletePgMember(client, id) {
     if (app.rowCount) await client.query('DELETE FROM charity_sessions WHERE application_id = $1', [m.applicationId]);
   }
 
-  await client.query('DELETE FROM charity_sessions WHERE xrpl_account = ANY($1::text[])', [addresses]);
+  await client.query(
+    `DELETE FROM charity_sessions s USING applications a
+      WHERE a.id = s.application_id AND a.kind = 'veripro_member'
+        AND s.xrpl_account = ANY($1::text[])`, [addresses]);
 
   // Needs with an escrow keep their events as the public ledger audit trail.
   await client.query(
@@ -160,7 +188,8 @@ async function deletePgMember(client, id) {
       WHERE ev.action = 'claim_released' AND ev.details ->> 'claimedByMemberId' = $1
         AND NOT EXISTS (SELECT 1 FROM charity_need_escrows e WHERE e.need_id = ev.need_id)`, [id]);
 
-  if (m.postedJobs > 0) {
+  const remaining = await client.query('SELECT 1 FROM veripro_jobs WHERE poster_member_id = $1 LIMIT 1', [id]);
+  if (remaining.rows.length) {
     // Posted jobs must retain a reference to their poster; the remaining row holds no personal data.
     await client.query('UPDATE veripro_jobs SET accepted_pro_id = NULL WHERE accepted_pro_id = $1', [id]);
     await client.query(
@@ -182,6 +211,12 @@ async function linkedPgMembers(client, address) {
     try { return normalizeConfidentialityAddress(value); } catch { return value; }
   };
   const wanted = comparable(address);
+  const candidates = await client.query(
+    "SELECT id, xrpl_address FROM veripro_members WHERE deleted_at IS NULL AND (xrpl_address = $1 "
+      + "OR left(xrpl_address, 1) IN ('X', 'T') OR xrpl_address <> btrim(xrpl_address)) ORDER BY id", [wanted]);
+  for (const c of candidates.rows) {
+    if (comparable(c.xrpl_address) === wanted) await lockMemberClaims(client, c.id);
+  }
   const exact = await client.query(
     'SELECT id FROM veripro_members WHERE xrpl_address = $1 AND deleted_at IS NULL ORDER BY id FOR UPDATE', [wanted]);
   // Include legacy alternate encodings of the same wallet.
@@ -213,13 +248,41 @@ async function scrubOrphanedAcceptances(pool) {
 }
 
 async function purgeExpiredConfidentiality(pool) {
-  const expired = "account_fingerprint IS NOT NULL AND scrubbed_at < NOW() - INTERVAL '7 years'";
-  const result = await pool.query('DELETE FROM pro_confidentiality_acceptances WHERE ' + expired);
-  return result && result.rowCount ? result.rowCount : 0;
+  const batchSize = 1000;
+  let total = 0;
+  for (;;) {
+    const result = await pool.query(
+      `DELETE FROM pro_confidentiality_acceptances
+        WHERE ctid = ANY(ARRAY(
+          SELECT ctid FROM pro_confidentiality_acceptances
+           WHERE account_fingerprint IS NOT NULL AND scrubbed_at < NOW() - INTERVAL '7 years'
+           LIMIT $1
+        ))`, [batchSize]);
+    const count = result && result.rowCount ? result.rowCount : 0;
+    total += count;
+    if (count < batchSize) return total;
+  }
+}
+
+function scheduleConfidentialityPurge(purge, { log = console.error, intervalMs = 24 * 60 * 60 * 1000 } = {}) {
+  let running = false;
+  const timer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      await purge();
+    } catch (error) {
+      log('Confidentiality fingerprint purge failed: ' + error.message);
+    } finally {
+      running = false;
+    }
+  }, intervalMs);
+  timer.unref();
+  return timer;
 }
 
 function activeEscrowError() {
   return Object.assign(new Error('active_escrow_pending'), { code: 'active_escrow_pending', status: 409 });
 }
 
-module.exports = { deletePgMember, memberDeletionPreview, scrubOrphanedAcceptances, linkedPgMembers, activeEscrowError, purgeExpiredConfidentiality };
+module.exports = { deletePgMember, memberDeletionPreview, scrubOrphanedAcceptances, linkedPgMembers, activeEscrowError, purgeExpiredConfidentiality, scheduleConfidentialityPurge };

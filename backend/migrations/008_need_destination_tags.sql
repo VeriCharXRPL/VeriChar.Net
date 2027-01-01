@@ -21,7 +21,9 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('charity_needs:destination_tag'));
   FOR r IN
     SELECT id, vendor_destination_tag FROM charity_needs
-    WHERE destination_tag IS NULL ORDER BY created_at, id
+    WHERE destination_tag IS NULL
+      AND NOT (status = 'withdrawn' AND item = 'Deleted' AND description = 'Deleted')
+    ORDER BY created_at, id
   LOOP
     candidate := r.vendor_destination_tag;
     IF candidate IS NOT NULL AND candidate >= 1
@@ -43,7 +45,18 @@ BEGIN
   END LOOP;
 END $$;
 
-ALTER TABLE charity_needs ALTER COLUMN destination_tag SET NOT NULL;
+-- Deleted members' withdrawn jobs have no destination tag; every other need keeps one.
+ALTER TABLE charity_needs ALTER COLUMN destination_tag DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_needs'::regclass
+                  AND conname = 'charity_needs_destination_tag_required') THEN
+    ALTER TABLE charity_needs ADD CONSTRAINT charity_needs_destination_tag_required
+      CHECK (destination_tag IS NOT NULL
+             OR (status = 'withdrawn' AND item = 'Deleted' AND description = 'Deleted'));
+  END IF;
+END
+$$;
 ALTER TABLE charity_needs ALTER COLUMN destination_tag_source SET NOT NULL;
 ALTER TABLE charity_needs ALTER COLUMN destination_tag_assigned_at SET NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS charity_needs_destination_tag_idx ON charity_needs (destination_tag);

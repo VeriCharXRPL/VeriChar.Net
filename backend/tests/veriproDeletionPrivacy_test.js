@@ -82,6 +82,15 @@ async function gift(c, needId) {
   assert.equal(r.status, 'started', JSON.stringify(r));
 }
 
+async function retainedJob(c, poster) {
+  const worker = await c.pro();
+  await agree(c, worker);
+  const id = await postJob(c, poster);
+  ok(await c.accept({ id }, worker, c.base));
+  await fund(c, id);
+  return id;
+}
+
 async function events(c, needId) {
   if (c.pool) {
     return (await c.pool.query('SELECT action, actor_account AS actor FROM charity_need_events WHERE need_id=$1 ORDER BY id', [needId])).rows;
@@ -171,7 +180,7 @@ for (const [mode, url] of modes) {
         assert.equal((await c.portalStore.getNeed(open)).claimedByMemberId, other.id);
       }));
 
-      it(label + ' deletion withdraws unaccepted posted jobs and keeps accepted jobs', async () => withFixture(url, async (c) => {
+      it(label + ' deletion scrubs unfunded posted jobs and keeps funded jobs', async () => withFixture(url, async (c) => {
         const poster = await c.pro({ role: 'client' });
         const pro = await c.pro();
         await agree(c, pro);
@@ -199,10 +208,33 @@ for (const [mode, url] of modes) {
         assert.equal(n.status, 'withdrawn');
         assert.equal(n.item, 'Deleted');
         assert.equal(n.description, 'Deleted');
+        for (const id of [open, accepted]) {
+          const job = await c.veriproStore.getJob(id);
+          assert.equal(job.jobStatus, 'cancelled');
+          assert.equal(job.posterMemberId, null);
+          assert.equal(job.jobTitle, 'Deleted');
+          assert.equal(job.scopeSummary, 'Deleted');
+          assert.equal(job.jurisdiction, 'Deleted');
+          const cleared = c.pool
+            ? (await c.pool.query(
+              'SELECT status, item, description, postal_code AS "postalCode", vendor_name AS "vendorName", '
+              + 'vendor_address AS "vendorAddress", vendor_destination_tag AS "vendorDestinationTag", '
+              + 'destination_tag AS "destinationTag" FROM charity_needs WHERE id=$1', [id])).rows[0]
+            : c.portalStore.memoryNeed(id);
+          assert.equal(cleared.status, 'withdrawn');
+          assert.equal(cleared.item, 'Deleted');
+          assert.equal(cleared.description, 'Deleted');
+          assert.equal(cleared.postalCode || null, null);
+          assert.equal(cleared.vendorName, null);
+          assert.equal(cleared.vendorAddress, null);
+          assert.equal(cleared.vendorDestinationTag, null);
+          assert.equal(cleared.destinationTag, null);
+        }
+        assert.equal((await c.veriproStore.getJob(accepted)).acceptedProId, pro.id);
         assert.equal((await events(c, open)).some((e) => e.actor === poster.address), false);
         assert.notEqual((await c.accept({ id: open }, pro, c.base)).status, 200);
 
-        for (const id of [accepted, funded]) {
+        for (const id of [funded]) {
           assert.deepEqual(await c.veriproStore.getJob(id), kept[id].job);
           const current = await c.portalStore.getNeed(id);
           assert.equal(current.vendorName, kept[id].need.vendorName);
@@ -212,18 +244,38 @@ for (const [mode, url] of modes) {
       }));
     }
 
-    it('deletes every session for the wallet and refuses sessions after deletion', async () => withFixture(url, async (c) => {
+    it('deletes VeriPro sessions for the wallet, keeps other portals signed in, and refuses sessions after deletion', async () => withFixture(url, async (c) => {
       for (const posted of [false, true]) {
         const pro = await c.pro();
         if (posted) await postJob(c, pro);
         const other = await c.pro();
+        if (posted) {
+          await agree(c, other);
+          const retained = await postJob(c, pro);
+          ok(await c.accept({ id: retained }, other, c.base));
+          await fund(c, retained);
+        }
         const charity = await c.charity();
         const member = await c.veriproStore.getMember(pro.id);
-        const extra = await addSession(c, charity.appId, pro.address);
+        const previous = await c.pro();
+        const previousMember = await c.veriproStore.getMember(previous.id);
+        const extra = await addSession(c, previousMember.applicationId, pro.address);
+        const charitySession = await addSession(c, charity.appId, pro.address);
+        let vendorSession = null;
+        if (c.pool) {
+          const vendorId = randomUUID();
+          await c.pool.query(
+            "INSERT INTO applications (id, kind, status, public_listing, public_name, xrpl_account, private_data, private_nonce, private_auth_tag) "
+            + "VALUES ($1,'vendor','verified',FALSE,'Vendor',$2,'d','n','t')", [vendorId, pro.address]);
+          vendorSession = await addSession(c, vendorId, pro.address);
+        }
 
         assert.equal(await c.veriproStore.deleteMember(pro.id), true);
         assert.equal(await c.portalStore.getSession(hashSessionToken(pro.token)), null);
         assert.equal(await c.portalStore.getSession(extra), null);
+        assert.ok(await c.portalStore.getSession(charitySession));
+        if (vendorSession) assert.ok(await c.portalStore.getSession(vendorSession));
+        assert.ok(await c.portalStore.getSession(hashSessionToken(previous.token)));
         assert.ok(await c.portalStore.getSession(hashSessionToken(other.token)));
         assert.ok(await c.portalStore.getSession(hashSessionToken(charity.token)));
         await assert.rejects(addSession(c, member.applicationId, pro.address));
@@ -280,7 +332,264 @@ for (const [mode, url] of modes) {
       }
     }));
 
+    it('leaves no name of a deleted poster or professional in retained gift and escrow records', async () => withFixture(url, async (c) => {
+      const poster = await c.pro({ role: 'client', name: 'Private Poster Name' });
+      const pro = await c.pro({ name: 'Private Professional Name' });
+      await agree(c, pro);
+      const funded = await postJob(c, poster);
+      ok(await c.accept({ id: funded }, pro, c.base));
+      const escrow = await fund(c, funded);
+      const gifted = await postJob(c, poster);
+      ok(await c.accept({ id: gifted }, pro, c.base));
+      await gift(c, gifted);
+
+      for (const who of [pro, poster]) {
+        await remove(c, who, false);
+      }
+
+      for (const id of [funded, gifted]) {
+        const n = c.pool
+          ? (await c.pool.query('SELECT * FROM charity_needs WHERE id=$1', [id])).rows[0]
+          : c.portalStore.memoryNeed(id);
+        assert.equal(n.vendor_name ?? n.vendorName, 'Deleted');
+        assert.equal(n.vendor_address ?? n.vendorAddress, pro.address);
+        let retained = [n, await c.veriproStore.getJob(id), await events(c, id)];
+        if (c.pool) {
+          for (const table of ['charity_need_events', 'donor_gift_requests', 'charity_need_escrows', 'need_release_keys']) {
+            retained.push((await c.pool.query('SELECT * FROM ' + table + ' WHERE need_id=$1', [id])).rows);
+          }
+          retained.push((await c.pool.query('SELECT * FROM veripro_members WHERE id=$1', [poster.id])).rows);
+        } else {
+          retained.push(await c.veriproStore.getDeletedMember(poster.id));
+        }
+        retained.push(await c.delivery.getEscrow(escrow));
+        const text = JSON.stringify(retained);
+        assert.equal(text.includes('Private Poster Name'), false);
+        assert.equal(text.includes('Private Professional Name'), false);
+      }
+    }));
+
+    if (!url) {
+      it('rolls back every memory change when releasing the second claim throws', async () => withFixture(url, async (c) => {
+        const charity = await c.charity();
+        const pro = await c.pro();
+        await agree(c, pro);
+        const first = await claim(c, charity, pro);
+        const second = await claim(c, charity, pro);
+        await postJob(c, pro);
+        for (const id of [first, second]) {
+          const r = await c.donors.registerReleaseKey({
+            needId: id, role: 'vendor', keyId: randomUUID(), signerAddress: pro.address,
+          });
+          assert.equal(r.conflict, undefined, JSON.stringify(r));
+        }
+        const snapshot = async () => ({
+          member: await c.veriproStore.getMember(pro.id),
+          needs: [await c.portalStore.getNeed(first), await c.portalStore.getNeed(second)],
+          events: c.portalStore.events(),
+          keys: [await c.donors.getReleaseKeys(first), await c.donors.getReleaseKeys(second)],
+          acceptance: await c.veriproStore.getConfidentialityAcceptance(pro.id),
+          session: await c.portalStore.getSession(hashSessionToken(pro.token)),
+          jobs: (await c.veriproStore.listJobs({ posterMemberId: pro.id })),
+        });
+        const before = await snapshot();
+        assert.ok(before.session);
+        const original = c.donors.removeUnfundedVendorReleaseKey;
+        let calls = 0;
+        c.donors.removeUnfundedVendorReleaseKey = function (...args) {
+          calls += 1;
+          if (calls === 2) throw new Error('second claim release failed');
+          return original.apply(this, args);
+        };
+        try {
+          await assert.rejects(c.veriproStore.deleteMember(pro.id), /second claim release failed/);
+        } finally {
+          c.donors.removeUnfundedVendorReleaseKey = original;
+        }
+        assert.equal(calls, 2);
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual(await c.veriproStore.findDeletedConfidentialityAcceptances(pro.address), []);
+        assert.equal(await c.veriproStore.deleteMember(pro.id), true);
+        assert.equal((await c.portalStore.getNeed(first)).vendorAddress, null);
+        assert.equal((await c.portalStore.getNeed(second)).vendorAddress, null);
+      }));
+    }
+
+    it('refuses claims and job posts by a deleted member', async () => withFixture(url, async (c) => {
+      const charity = await c.charity();
+      const pro = await c.pro();
+      const poster = await c.pro();
+      await agree(c, poster);
+      await retainedJob(c, poster);
+      const need = await c.need(charity);
+      const native = await postJob(c, await c.pro({ role: 'client' }));
+      const template = await c.portalStore.getNeed(native);
+      const member = await c.veriproStore.getMember(poster.id);
+      await c.veriproStore.deleteMember(pro.id);
+      await c.veriproStore.deleteMember(poster.id);
+
+      for (const who of [pro, poster]) {
+        const claimed = await c.portalStore.claimNeed(need.id, {
+          vendorName: 'Deleted professional', vendorAddress: who.address, claimedByMemberId: who.id,
+        }, { account: who.address, method: 'wallet' });
+        assert.equal(claimed.conflict, 'member_not_found', JSON.stringify(claimed));
+        assert.equal((await c.portalStore.getNeed(need.id)).claimedByMemberId, null);
+        assert.equal((await c.veriproStore.acceptJob(native, who.id)).conflict, 'member_not_found');
+      }
+
+      const stored = await c.portalStore.createNeed({
+        ...template, id: randomUUID(), applicationId: member.applicationId,
+      }, { account: 'Deleted', method: 'wallet' }, { veriproPosterId: poster.id });
+      assert.equal(stored.conflict, 'member_not_found');
+      const orphan = await c.portalStore.createNeed({
+        ...template, id: randomUUID(), applicationId: member.applicationId,
+      }, { account: 'Deleted', method: 'wallet' });
+      const job = await c.veriproStore.createJob({
+        needId: orphan.id, posterMemberId: poster.id, tradeCategory: 'plumbing', jobTitle: 'Late job',
+        jurisdiction: 'Texas', scopeSummary: 'Late details', amountUsd: 80,
+      });
+      assert.equal(job.conflict, 'member_not_found');
+      assert.equal(await c.veriproStore.getJob(orphan.id), null);
+    }));
+
     if (url) {
+      for (const action of ['claim', 'accept native job', 'post job']) {
+        it('two Postgres sessions: deletion in progress refuses a concurrent ' + action, async () => withFixture(url, async (c) => {
+          const charity = await c.charity();
+          const subject = await c.pro();
+          await agree(c, subject);
+          // Keep an anonymized member row so a missing member check would allow the write.
+          await retainedJob(c, subject);
+          const need = await c.need(charity);
+          const native = await postJob(c, await c.pro({ role: 'client' }));
+          const member = await c.veriproStore.getMember(subject.id);
+          const client = await c.pool.connect();
+          try {
+            await client.query('BEGIN');
+            if (action === 'post job') {
+              const ids = await require('../src/veriproDeletion').linkedPgMembers(client, subject.address);
+              assert.deepEqual(ids, [subject.id]);
+            }
+            assert.equal(await require('../src/veriproDeletion').deletePgMember(client, subject.id), true);
+            const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+            let finished = false;
+            const request = action === 'post job'
+              ? c.call('POST', '/v1/veripro/jobs', subject, {
+                posterMemberId: subject.id, tradeCategory: 'plumbing', jobTitle: 'Concurrent private title',
+                jurisdiction: 'Texas', scopeSummary: 'Concurrent private details', amountUsd: 80,
+                unitPriceXrp: 5, quantity: 1, postalCode: '73301',
+                listingExpiresAt: new Date(Date.now() + 10 * 86400_000).toISOString(), cancelAfterDays: 14,
+              })
+              : c.accept({ id: action === 'claim' ? need.id : native }, subject, c.base);
+            const pending = Promise.resolve(request).finally(() => { finished = true; });
+            let waiting = false;
+            for (let i = 0; i < 200 && !waiting && !finished; i += 1) {
+              const r = await c.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid]);
+              waiting = r.rowCount > 0;
+              if (!waiting) await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            await client.query('COMMIT');
+            const response = await pending;
+            assert.equal(waiting, true, 'the concurrent request must wait for deletion: ' + response.status + ' ' + response.text);
+            assert.notEqual(response.status, 200);
+            assert.notEqual(response.status, 201);
+            assert.equal((await c.pool.query('SELECT claimed_by_member_id FROM charity_needs WHERE id=$1', [need.id])).rows[0].claimed_by_member_id, null);
+            assert.equal((await c.veriproStore.getJob(native)).acceptedProId, null);
+            assert.equal((await c.pool.query(
+              "SELECT count(*)::int AS n FROM charity_needs WHERE application_id=$1 AND item='Concurrent private title'",
+              [member.applicationId])).rows[0].n, 0);
+          } finally {
+            await client.query('ROLLBACK');
+            client.release();
+          }
+        }));
+      }
+
+      it('two Postgres sessions: deletion waits for an in-progress claim and then releases it', async () => withFixture(url, async (c) => {
+        const charity = await c.charity();
+        const pro = await c.pro();
+        const need = await c.need(charity);
+        const client = await c.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + pro.id]);
+          const pid = (await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+          const deletion = c.veriproStore.deleteMember(pro.id);
+          let waiting = false;
+          for (let i = 0; i < 200 && !waiting; i += 1) {
+            const r = await c.pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid]);
+            waiting = r.rowCount > 0;
+            if (!waiting) {
+              // Finish below even if the deletion did not wait.
+              await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+          }
+          if (waiting) {
+            await client.query(
+              "UPDATE charity_needs SET vendor_name='Matching Plumbing Pro', vendor_address=$2, claimed_by_member_id=$3, claimed_at=NOW() WHERE id=$1",
+              [need.id, pro.address, pro.id]);
+          }
+          await client.query('COMMIT');
+          assert.equal(await deletion, true);
+          assert.equal(waiting, true);
+          const after = await c.portalStore.getNeed(need.id);
+          assert.equal(after.claimedByMemberId, null);
+          assert.equal(after.vendorAddress, null);
+        } finally {
+          await client.query('ROLLBACK');
+          client.release();
+        }
+      }));
+
+      it('withdraws a job post that created its need before the poster was deleted', async () => withFixture(url, async (c) => {
+        const poster = await c.pro({ role: 'client' });
+        const member = await c.veriproStore.getMember(poster.id);
+        const original = c.veriproStore.createJob;
+        c.veriproStore.createJob = async (...args) => {
+          c.veriproStore.createJob = original;
+          assert.equal(await c.veriproStore.deleteMember(poster.id), true);
+          return original(...args);
+        };
+        const r = await c.call('POST', '/v1/veripro/jobs', poster, {
+          posterMemberId: poster.id, tradeCategory: 'plumbing', jobTitle: 'Between writes',
+          jurisdiction: 'Texas', scopeSummary: 'Between writes details', amountUsd: 80,
+          unitPriceXrp: 5, quantity: 1,
+          listingExpiresAt: new Date(Date.now() + 10 * 86400_000).toISOString(), cancelAfterDays: 14,
+        });
+        assert.equal(r.status, 404, r.text);
+        const { rows } = await c.pool.query('SELECT status, item, description FROM charity_needs WHERE application_id=$1', [member.applicationId]);
+        assert.deepEqual(rows, [{ status: 'withdrawn', item: 'Deleted', description: 'Deleted' }]);
+      }));
+
+      it('purges more than one thousand expired fingerprints in batches', async () => withFixture(url, async (c) => {
+        const pro = await c.pro();
+        await c.pool.query(
+          "INSERT INTO pro_confidentiality_acceptances (member_id, account, version, text_sha256, accepted_text, accepted_at, platform) "
+          + "SELECT $1, $2, 'batch-' || g, repeat('a',64), 'text', NOW(), 'web' FROM generate_series(1,1001) g",
+          [pro.id, pro.address]);
+        await c.veriproStore.deleteMember(pro.id);
+        const client = await c.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('ALTER TABLE pro_confidentiality_acceptances DISABLE TRIGGER pro_confidentiality_acceptances_write_once');
+          await client.query("UPDATE pro_confidentiality_acceptances SET scrubbed_at=NOW() - INTERVAL '8 years'");
+          await client.query('SET CONSTRAINTS ALL IMMEDIATE');
+          await client.query('ALTER TABLE pro_confidentiality_acceptances ENABLE TRIGGER pro_confidentiality_acceptances_write_once');
+          await client.query('COMMIT');
+        } finally { client.release(); }
+        const deleted = [];
+        const tracking = {
+          query: async (...args) => {
+            const r = await c.pool.query(...args);
+            deleted.push(r.rowCount);
+            return r;
+          },
+        };
+        assert.equal(await require('../src/veriproDeletion').purgeExpiredConfidentiality(tracking), 1001);
+        assert.deepEqual(deleted, [1000, 1]);
+        assert.equal((await c.pool.query('SELECT count(*)::int AS n FROM pro_confidentiality_acceptances')).rows[0].n, 0);
+      }));
+
       it('serializes a session insert with an in-progress deletion', async () => withFixture(url, async (c) => {
         const pro = await c.pro();
         const member = await c.veriproStore.getMember(pro.id);

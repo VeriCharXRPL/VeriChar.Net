@@ -94,7 +94,7 @@ const COPY: Record<string, string> = {
   passcode_confirmation_required: 'Enter your passcode to confirm.',
   confirmation_required: 'Type DELETE to confirm.',
   delete_failed: 'Your account was not deleted. Try again.',
-  active_escrow_pending: 'Your account was not deleted. Try again.',
+  active_escrow_pending: 'You can delete your account once your open jobs are paid out or refunded.',
 };
 export function plain(code: string | undefined | null): string {
   return (code && Object.prototype.hasOwnProperty.call(COPY, code) && COPY[code]) || 'Something went wrong. Nothing was sent. Try again.';

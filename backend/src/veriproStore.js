@@ -129,6 +129,7 @@ function createMemoryVeriProStore() {
   let deletionCleanup = null;
   let deletionClaims = null;
   let deletionEscrows = null;
+  let deletionSnapshot = null;
   const members = new Map();
   const jobs = new Map();
   const anchors = new Map();
@@ -209,60 +210,84 @@ function createMemoryVeriProStore() {
       });
       const anchor = member.applicationId ? anchors.get(member.applicationId) : null;
       const ownAnchor = anchor && anchor.kind === 'veripro_member' ? anchor : null;
-      // Revoke sessions first: if this fails, the member and its other data remain unchanged.
-      if (deletionCleanup && (ownAnchor || deletionClaims)) {
-        deletionCleanup(ownAnchor ? ownAnchor.id : null, [...new Set([member.xrplAddress, wallet])]);
-      }
-      const releasedClaims = deletionClaims
-        ? deletionClaims(id, [...new Set([member.xrplAddress, wallet])], jobs)
-        : [];
-      for (const key of keys) confidentiality.delete(key);
-      deletedConfidentiality.push(...scrubbed);
-      for (const [needId, job] of jobs) {
-        if (job.acceptedProId === id) {
-          jobs.set(needId, releasedClaims.includes(needId) && job.jobStatus === 'accepted'
-            ? { ...job, acceptedProId: null, jobStatus: 'open', acceptedAt: null, updatedAt: iso(Date.now()) }
-            : { ...job, acceptedProId: null });
+      const restorePortal = deletionSnapshot ? deletionSnapshot() : null;
+      const savedJobs = new Map(jobs);
+      const savedConfidentiality = new Map(confidentiality);
+      const savedDeletedCount = deletedConfidentiality.length;
+      const savedAnchor = ownAnchor ? { ...ownAnchor } : null;
+      try {
+        // Revoke sessions first: if this fails, the member and its other data remain unchanged.
+        if (deletionCleanup && (ownAnchor || deletionClaims)) {
+          deletionCleanup(ownAnchor ? ownAnchor.id : null, [...new Set([member.xrplAddress, wallet])],
+            [...anchors.values()].filter((a) => a.kind === 'veripro_member').map((a) => a.id));
         }
+        const releasedClaims = deletionClaims
+          ? deletionClaims(id, [...new Set([member.xrplAddress, wallet])], jobs, ownAnchor ? ownAnchor.id : null)
+          : [];
+        for (const key of keys) confidentiality.delete(key);
+        deletedConfidentiality.push(...scrubbed);
+        for (const [needId, job] of jobs) {
+          if (job.acceptedProId === id) {
+            jobs.set(needId, releasedClaims.includes(needId) && job.jobStatus === 'accepted'
+              ? { ...job, acceptedProId: null, jobStatus: 'open', acceptedAt: null, updatedAt: iso(Date.now()) }
+              : { ...job, acceptedProId: null });
+          }
+        }
+        if (ownAnchor) {
+          Object.assign(ownAnchor, {
+            status: 'rejected', organizationName: 'Deleted', xrplAccount: null,
+            private_data: Buffer.alloc(0), private_nonce: Buffer.alloc(0), private_auth_tag: Buffer.alloc(0),
+            updatedAt: iso(Date.now()),
+          });
+        }
+        if ([...jobs.values()].some((job) => job.posterMemberId === id)) {
+          // Posted jobs must retain a reference to their poster; the remaining row holds no personal data.
+          const ts = iso(Date.now());
+          members.set(id, {
+            id: member.id,
+            memberRole: member.memberRole,
+            organizationName: 'Deleted',
+            tradeCategory: member.tradeCategory,
+            payoutMinUsd: null,
+            payoutMaxUsd: null,
+            jurisdiction: '',
+            xrplAddress: null,
+            applicationId: null,
+            status: 'rejected',
+            publicRecord: { source: member.publicRecord.source, matchResult: 'revoked', recordId: '' },
+            contactEmail: { address: '', verified: false, verifiedAt: null },
+            emailChallengeHash: null,
+            emailChallengeExpiresAt: null,
+            sanctionsScreening: { result: 'unscreened', screenedAt: null },
+            verifiedBy: null,
+            verifiedAt: null,
+            rejectionReason: null,
+            createdAt: member.createdAt,
+            updatedAt: ts,
+            deletedAt: ts,
+          });
+        } else {
+          members.delete(id);
+        }
+        return true;
+      } catch (error) {
+        const restoreMap = (map, saved) => {
+          map.clear();
+          for (const [key, value] of saved) map.set(key, value);
+        };
+        restoreMap(jobs, savedJobs);
+        restoreMap(confidentiality, savedConfidentiality);
+        deletedConfidentiality.length = savedDeletedCount;
+        members.set(id, member);
+        if (ownAnchor) {
+          for (const key of Object.keys(ownAnchor)) delete ownAnchor[key];
+          Object.assign(ownAnchor, savedAnchor);
+        }
+        if (restorePortal) restorePortal();
+        throw error;
       }
-      if (ownAnchor) {
-        Object.assign(ownAnchor, {
-          status: 'rejected', organizationName: 'Deleted', xrplAccount: null,
-          private_data: Buffer.alloc(0), private_nonce: Buffer.alloc(0), private_auth_tag: Buffer.alloc(0),
-          updatedAt: iso(Date.now()),
-        });
-      }
-      if ([...jobs.values()].some((job) => job.posterMemberId === id)) {
-        // Posted jobs must retain a reference to their poster; the remaining row holds no personal data.
-        const ts = iso(Date.now());
-        members.set(id, {
-          id: member.id,
-          memberRole: member.memberRole,
-          organizationName: 'Deleted',
-          tradeCategory: member.tradeCategory,
-          payoutMinUsd: null,
-          payoutMaxUsd: null,
-          jurisdiction: '',
-          xrplAddress: null,
-          applicationId: null,
-          status: 'rejected',
-          publicRecord: { source: member.publicRecord.source, matchResult: 'revoked', recordId: '' },
-          contactEmail: { address: '', verified: false, verifiedAt: null },
-          emailChallengeHash: null,
-          emailChallengeExpiresAt: null,
-          sanctionsScreening: { result: 'unscreened', screenedAt: null },
-          verifiedBy: null,
-          verifiedAt: null,
-          rejectionReason: null,
-          createdAt: member.createdAt,
-          updatedAt: ts,
-          deletedAt: ts,
-        });
-      } else {
-        members.delete(id);
-      }
-      return true;
     },
+    bindDeletionSnapshot(snapshot) { deletionSnapshot = snapshot; },
     async getDeletedMember(id) {
       const m = members.get(id);
       return m && m.deletedAt ? clone(m) : null;
@@ -395,7 +420,15 @@ function createMemoryVeriProStore() {
       return clone(anchors.get(id) || null);
     },
 
+    memoryMemberExists(id) {
+      const m = members.get(id);
+      return Boolean(m && !m.deletedAt);
+    },
     async createJob(record, nowMs = Date.now()) {
+      if (!this.memoryMemberExists(record.posterMemberId)
+          || (record.acceptedProId && !this.memoryMemberExists(record.acceptedProId))) {
+        return { conflict: 'member_not_found' };
+      }
       if (jobs.has(record.needId)) return { conflict: 'job_exists' };
       const ts = iso(nowMs);
       const row = {
@@ -460,6 +493,7 @@ function createMemoryVeriProStore() {
     },
 
     async acceptJob(needId, proMemberId, nowMs = Date.now()) {
+      if (!this.memoryMemberExists(proMemberId)) return { conflict: 'member_not_found' };
       const job = jobs.get(needId);
       if (!job) return null;
       if (job.jobStatus !== 'open' || job.acceptedProId) {
@@ -788,8 +822,19 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
 
     async createJob(record, nowMs = Date.now()) {
       const ts = new Date(nowMs);
+      const client = await db().connect();
       try {
-        const res = await db().query(
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + record.posterMemberId]);
+        const required = [record.posterMemberId, ...(record.acceptedProId ? [record.acceptedProId] : [])];
+        for (const id of required) {
+          const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [id]);
+          if (!member.rows[0]) {
+            await client.query('ROLLBACK');
+            return { conflict: 'member_not_found' };
+          }
+        }
+        const res = await client.query(
           `INSERT INTO veripro_jobs (
              need_id, poster_member_id, accepted_pro_id, source_wing, trade_category,
              job_title, jurisdiction, scope_summary, amount_usd, job_status,
@@ -812,11 +857,15 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
             ts,
           ],
         );
+        await client.query('COMMIT');
         return jobFromRow(res.rows[0]);
       } catch (err) {
+        await client.query('ROLLBACK');
         const conflict = pgConflict(err);
         if (conflict) return { conflict };
         throw err;
+      } finally {
+        client.release();
       }
     },
 
@@ -868,6 +917,11 @@ function createPgVeriProStore({ pool, getPool, connectionString } = {}) {
       try {
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + proMemberId]);
+        const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [proMemberId]);
+        if (!member.rows[0]) {
+          await client.query('ROLLBACK');
+          return { conflict: 'member_not_found' };
+        }
         const existing = await client.query('SELECT * FROM veripro_jobs WHERE need_id = $1 FOR UPDATE', [needId]);
         let result;
         if (!existing.rows[0]) result = null;

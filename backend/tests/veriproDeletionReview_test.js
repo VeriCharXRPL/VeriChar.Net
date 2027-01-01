@@ -220,18 +220,15 @@ for (const [mode, url] of modes) {
       assert.equal(kept.vendorName, null);
       assert.equal(kept.claimedByMemberId, null);
       const keptJob = await c.veriproStore.getJob(job.needId);
-      assert.equal(keptJob.posterMemberId, poster.id);
+      assert.equal(keptJob.posterMemberId, null);
+      assert.equal(keptJob.jobStatus, 'cancelled');
       assert.equal(keptJob.acceptedProId, other.id);
       assert.ok(await c.veriproStore.getMember(other.id));
       assert.equal((await store.getAccountById(otherAccount.id)).address, other.address);
       if (c.pool) {
-        const tomb = (await c.pool.query('SELECT * FROM veripro_members WHERE id=$1', [poster.id])).rows[0];
-        assert.ok(tomb.deleted_at);
-        const text = JSON.stringify(tomb);
-        assert.equal(text.includes(poster.address), false);
-        assert.equal(text.includes('Matching Plumbing Pro'), false);
+        const tomb = (await c.pool.query('SELECT * FROM veripro_members WHERE id=$1', [poster.id])).rows;
+        assert.deepEqual(tomb, []);
         assert.equal((await c.veriproStore.listMembers()).some((m) => m.id === poster.id), false);
-        await assert.rejects(c.pool.query("UPDATE veripro_members SET organization_name='Restored' WHERE id=$1", [poster.id]));
       }
     }));
 

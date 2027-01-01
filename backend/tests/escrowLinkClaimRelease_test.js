@@ -1,4 +1,5 @@
 'use strict';
+const { seedPgMembers, seedMemoryMember } = require('./helpers/seedVeriproMembers');
 
 const { randomUUID, randomBytes } = require('node:crypto');
 const { describe, it, before, after } = require('node:test');
@@ -122,7 +123,11 @@ describe('memory escrow linking versus claim release', () => {
     portalStore = createMemoryCharityPortalStore({ resolveCharity: async () => charity });
     deliveryStore = createMemoryDeliveryStore();
     h = harness(p, portalStore, deliveryStore);
+    const veriproStore = require('../src/veriproStore').createMemoryVeriProStore();
+    await seedMemoryMember(veriproStore, p.one);
+    await seedMemoryMember(veriproStore, p.two);
     server = createApiServer({
+      veriproStore,
       corsOrigins: ['https://verichar.net'], rateLimiter: null, tokenRecords: [],
       charityPortalStore: portalStore, deliveryStore,
       resolveCharity: async () => charity, deliveryLedger: h.ledger,
@@ -222,6 +227,7 @@ if (PG_URL) {
       await pool.query(
         'INSERT INTO applications (id, kind, status, public_listing, public_name, xrpl_account, private_data, private_nonce, private_auth_tag) ' +
         "VALUES ($1, 'charity', 'verified', TRUE, 'Relief Charity', $2, 'd', 'n', 't')", [p.appId, p.charity]);
+      await seedPgMembers(pool, [p.one, p.two]);
       const wrapped = {
         query: (...args) => pool.query(...args),
         async connect() {
@@ -262,6 +268,7 @@ if (PG_URL) {
           await client.query('DELETE FROM ' + table + ' WHERE need_id IN (SELECT id FROM charity_needs WHERE application_id = $1)', [p.appId]);
         }
         await client.query('DELETE FROM charity_needs WHERE application_id = $1', [p.appId]);
+        await client.query('DELETE FROM veripro_members WHERE id = ANY($1::text[])', [[p.one.id, p.two.id]]);
         await client.query('DELETE FROM applications WHERE id = $1', [p.appId]);
         await client.query('COMMIT');
       } catch (e) {

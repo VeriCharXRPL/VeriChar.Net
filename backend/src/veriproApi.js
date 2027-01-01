@@ -1336,8 +1336,11 @@ function createVeriProRoutes({
       id: needId,
       ...validated,
       applicationId,
-    }, auth.actor, { nowMs });
+    }, auth.actor, { nowMs, veriproPosterId: poster.id });
 
+    if (createdNeed && createdNeed.conflict === 'member_not_found') {
+      return err(response, 404, 'member_not_found');
+    }
     if (!createdNeed || createdNeed.limit) {
       return err(response, 409, 'need_limit_reached');
     }
@@ -1355,6 +1358,9 @@ function createVeriProRoutes({
       jobStatus: 'open',
     }, nowMs);
 
+    if (job && job.conflict === 'member_not_found') {
+      return err(response, 404, 'member_not_found');
+    }
     if (job && job.conflict) {
       return err(response, 409, job.conflict);
     }

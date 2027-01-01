@@ -52,7 +52,7 @@ describe('migration 027 file and runner', () => {
     assert.equal(applied[applied.length - 1], '045_veripro_payout_preferences.sql');
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
     assert.equal(queries.length, applied.length + 2);
-    assert.match(queries[cleanup + 1], /^DELETE FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NOT NULL AND scrubbed_at/);
+    assert.match(queries[cleanup + 1], /^DELETE FROM pro_confidentiality_acceptances[\s\S]*account_fingerprint IS NOT NULL AND scrubbed_at[\s\S]*LIMIT \$1/);
     assert.match(queries[cleanup], /^SELECT 1 FROM pro_confidentiality_acceptances WHERE account_fingerprint IS NULL/);
   });
 

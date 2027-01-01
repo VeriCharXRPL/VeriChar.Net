@@ -597,8 +597,9 @@ function createApiServer({
   }
   if (veriproStore && typeof veriproStore.bindDeletionClaims === 'function'
       && charityPortalStore && typeof charityPortalStore.releaseDeletedMemberClaims === 'function') {
-    veriproStore.bindDeletionClaims((id, addresses, jobs) =>
-      charityPortalStore.releaseDeletedMemberClaims(id, addresses, jobs));
+    veriproStore.bindDeletionClaims((id, addresses, jobs, applicationId) =>
+      charityPortalStore.releaseDeletedMemberClaims(id, addresses, jobs, applicationId));
+    veriproStore.bindDeletionSnapshot(() => charityPortalStore.snapshotDeletion());
   }
   if (accountSecurityStore && typeof accountSecurityStore.bindVeriProStore === 'function'
       && veriproStore && typeof veriproStore.deleteMemberForWallet === 'function') {
@@ -606,7 +607,7 @@ function createApiServer({
   }
   if (charityPortalStore && typeof charityPortalStore.deleteSessionsForApplication === 'function'
       && veriproStore && typeof veriproStore.bindDeletionCleanup === 'function') {
-    veriproStore.bindDeletionCleanup((applicationId, addresses) => charityPortalStore.deleteSessionsForApplication(applicationId, addresses));
+    veriproStore.bindDeletionCleanup((applicationId, addresses, veriproApplications) => charityPortalStore.deleteSessionsForApplication(applicationId, addresses, veriproApplications));
     if (typeof charityPortalStore.bindSessionGuard === 'function'
         && typeof veriproStore.memoryMemberSessionAllowed === 'function') {
       charityPortalStore.bindSessionGuard((applicationId) => veriproStore.memoryMemberSessionAllowed(applicationId));

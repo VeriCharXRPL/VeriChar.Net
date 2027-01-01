@@ -72,6 +72,30 @@ test('flow: needs DELETE and the passcode; refusals clear nothing; success clear
   for (const c of ['delete_confirmation_required', 'passcode_confirmation_required', 'delete_failed', 'passcode_incorrect']) assert.doesNotMatch(plain(c), /Something went wrong/);
 });
 
+test('flow: an open escrow explains why deletion is blocked and other failures keep their messages', async () => {
+  for (const [status, error, expected] of [
+    [409, 'active_escrow_pending', 'You can delete your account once your open jobs are paid out or refunded.'],
+    [500, 'delete_failed', 'Your account was not deleted. Try again.'],
+] as const) {
+    const fetchImpl: FetchLike = async (url) => {
+      if (new URL(url).pathname === '/v1/account/passcode/kdf') {
+        return { status: 200, text: async () => JSON.stringify({ kdf: { salt: 's', iterations: 600000 } }) };
+      }
+      return { status, text: async () => JSON.stringify({ error }) };
+    };
+    const client = createApiClient({ config: loadRuntimeConfig(GOOD_ENV), fetchImpl, getAccountToken: () => TOKEN, getPortalToken: () => null, getRole: () => 'vendor' });
+    let cleared = false;
+    const out = await deleteAccount({
+      api: client,
+      derive: (async () => VERIFIER) as never,
+      clearThisPhone: async () => { cleared = true; },
+    }, 'pass', 'DELETE');
+    assert.deepEqual(out, { deleted: false, code: error });
+    if (!out.deleted) assert.equal(plain(out.code), expected);
+    assert.equal(cleared, false);
+  }
+});
+
 test('screens: Settings opens the two-step delete screen; App clears the vault, Face ID slot, sessions and install id', () => {
   const settings = src('screens/SettingsScreen.tsx');
   assert.match(settings, /label="Delete account"/);

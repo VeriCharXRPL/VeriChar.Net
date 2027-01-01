@@ -169,6 +169,11 @@ for (const [mode, url] of modes) {
         await agree(c, pro);
         const needId = await postJob(c, poster);
         ok(await c.accept({ id: needId }, pro, c.base));
+        await fund(c, needId);
+        const rows = await c.delivery.listEscrowsForNeeds([needId]);
+        for (const e of rows) {
+          await c.delivery.closeEscrow(e.id, { status: 'released', closeTxHash: hex(32), closedAt: new Date().toISOString() });
+        }
 
         if (selfService) {
           const account = await c.accounts.createAccount({ id: randomUUID(), role: 'enterprise', address: poster.address });

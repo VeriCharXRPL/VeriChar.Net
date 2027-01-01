@@ -76,7 +76,7 @@ function needFromRow(row) {
     ...(row.trade_category ? { tradeCategory: row.trade_category } : {}),
     ...(row.postal_code ? { postalCode: row.postal_code } : {}),
     claimedAt: iso(row.claimed_at),
-    destinationTag: Number(row.destination_tag),
+    destinationTag: row.destination_tag == null ? null : Number(row.destination_tag),
     destinationTagSource: row.destination_tag_source,
     destinationTagAssignedAt: iso(row.destination_tag_assigned_at),
     description: row.description,
@@ -172,6 +172,10 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
   const emailCodes = new Map();
   const fundingSources = {};
   let sessionGuard = null;
+  function memoryMemberDeleted(id) {
+    const vp = fundingSources.veriproStore;
+    return Boolean(vp && typeof vp.memoryMemberExists === 'function' && !vp.memoryMemberExists(id));
+  }
   const clone = (r) => ({ ...r });
   function memoryFunding(id) {
     return Boolean(
@@ -240,6 +244,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       const existing = needs.get(id);
       if (!existing) return null;
       const claimedArea = claimedAreaFor(await resolveCharity(existing.applicationId));
+      if (claimedByMemberId && memoryMemberDeleted(claimedByMemberId)) return { conflict: 'member_not_found' };
       if (existing.vendorAddress) {
         return { conflict: 'need_already_claimed', vendorAddress: existing.vendorAddress, claimedByMemberId: existing.claimedByMemberId || null };
       }
@@ -278,7 +283,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     async releaseClaim(id, options = {}, actor, nowMs = now()) {
       return releaseMemoryClaim(id, options, actor, nowMs);
     },
-    releaseDeletedMemberClaims(id, addresses, jobs) {
+    releaseDeletedMemberClaims(id, addresses, jobs, applicationId = null) {
       const matches = (value) => Boolean(value && addresses.includes(value));
       const released = [];
       for (const n of needs.values()) {
@@ -302,18 +307,31 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
           n.claimedByMemberId = null;
           n.updatedAt = at;
         }
-        if (job && job.posterMemberId === id && !job.acceptedProId
-            && ['open', 'cancelled'].includes(job.jobStatus) && !memoryFunding(n.id)) {
+        if (job && job.posterMemberId === id
+            && ['open', 'accepted', 'cancelled'].includes(job.jobStatus) && !memoryFunding(n.id)) {
           Object.assign(n, {
             status: 'withdrawn', withdrawnAt: n.withdrawnAt || at,
             item: 'Deleted', description: 'Deleted', postalCode: null,
-            vendorName: n.vendorAddress ? 'Deleted' : null, claimedByMemberId: null, updatedAt: at,
+            vendorName: null, vendorAddress: null, vendorDestinationTag: null, destinationTag: null,
+            claimedByMemberId: null, claimedAt: null, updatedAt: at,
           });
           delete n.claimedArea;
+          if (fundingSources.donorStore) fundingSources.donorStore.removeUnfundedVendorReleaseKey(n.id);
           jobs.set(n.id, {
-            ...job, jobStatus: 'cancelled', jobTitle: 'Deleted', scopeSummary: 'Deleted',
+            ...job, posterMemberId: null, jobStatus: 'cancelled', jobTitle: 'Deleted', scopeSummary: 'Deleted',
             jurisdiction: 'Deleted', updatedAt: at,
           });
+        }
+      }
+      for (const n of needs.values()) {
+        if (applicationId && n.applicationId === applicationId && !jobs.has(n.id) && !memoryFunding(n.id)) {
+          Object.assign(n, {
+            status: 'withdrawn', withdrawnAt: n.withdrawnAt || at,
+            item: 'Deleted', description: 'Deleted', postalCode: null,
+            vendorName: null, vendorAddress: null, vendorDestinationTag: null, destinationTag: null,
+            claimedByMemberId: null, claimedAt: null, updatedAt: at,
+          });
+          delete n.claimedArea;
         }
       }
       for (let i = 0; i < events.length; i += 1) {
@@ -358,10 +376,11 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     async listAllNeedsForCharity(applicationId) {
       return this.listNeedsForCharity(applicationId);
     },
-    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = now() } = {}) {
+    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = now(), veriproPosterId = null } = {}) {
       const { account, method } = actorOf(actor);
       const claimedArea = record.vendorAddress
         ? claimedAreaFor(await resolveCharity(record.applicationId)) : null;
+      if (veriproPosterId && memoryMemberDeleted(veriproPosterId)) return { conflict: 'member_not_found' };
       const mine = [...needs.values()].filter((n) => n.applicationId === record.applicationId);
       if (draft) {
         if (Number.isInteger(maxDrafts) && mine.filter((n) => n.status === 'draft').length >= maxDrafts) return { limit: true };
@@ -398,9 +417,29 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
     bindFundingStores(sources) {
       Object.assign(fundingSources, sources);
     },
-    deleteSessionsForApplication(applicationId, addresses = []) {
+    snapshotDeletion() {
+      const savedNeeds = [...needs].map(([id, n]) => [id, n, { ...n }]);
+      const savedSessions = new Map(sessions);
+      const savedEvents = events.slice();
+      const restoreKeys = fundingSources.donorStore && fundingSources.donorStore.snapshotReleaseKeys
+        ? fundingSources.donorStore.snapshotReleaseKeys() : null;
+      return () => {
+        needs.clear();
+        for (const [id, n, copy] of savedNeeds) {
+          for (const key of Object.keys(n)) delete n[key];
+          Object.assign(n, copy);
+          needs.set(id, n);
+        }
+        sessions.clear();
+        for (const [key, value] of savedSessions) sessions.set(key, value);
+        events.splice(0, events.length, ...savedEvents);
+        if (restoreKeys) restoreKeys();
+      };
+    },
+    deleteSessionsForApplication(applicationId, addresses = [], veriproApplications = []) {
       for (const [hash, s] of sessions) {
-        if ((applicationId && s.applicationId === applicationId) || addresses.includes(s.address)) sessions.delete(hash);
+        if ((applicationId && s.applicationId === applicationId)
+            || (addresses.includes(s.address) && veriproApplications.includes(s.applicationId))) sessions.delete(hash);
       }
     },
     bindSessionGuard(guard) {
@@ -424,6 +463,7 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
         ? claimedAreaFor(await resolveCharity(applicationId)) : null;
       const n = needs.get(id);
       if (!n || n.applicationId !== applicationId) return null;
+      if (bindVeriProMember && memoryMemberDeleted(bindVeriProMember)) return { conflict: 'member_not_found' };
       if (!statuses.includes(n.status)) return { conflict: true, status: n.status };
       if (n.status === 'open' && !isOpen(n, nowMs)) return { conflict: true, status: 'expired' };
       if (lockedDeliveryFields(n, fields, bindVeriProMember)) return { conflict: 'need_claimed_fields_locked', status: n.status };
@@ -694,9 +734,14 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
       );
       return rows.map(needFromRow);
     },
-    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = Date.now() } = {}) {
+    async createNeed(record, actor, { maxOpen, maxDrafts, draft = false, nowMs = Date.now(), veriproPosterId = null } = {}) {
       const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
+        if (veriproPosterId) {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + veriproPosterId]);
+          const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [veriproPosterId]);
+          if (!member.rows[0]) return { conflict: 'member_not_found' };
+        }
         // Serialize creates per charity so the open-need cap cannot be raced.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`charity_needs:${record.applicationId}`]);
         if (draft && Number.isInteger(maxDrafts)) {
@@ -757,6 +802,11 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
     async updateNeed(id, applicationId, fields, actor, nowMs = Date.now(), { statuses = ['open', 'draft'], bindVeriProMember = null } = {}) {
       const { account, method } = actorOf(actor);
       return inTransaction(async (client) => {
+        if (bindVeriProMember) {
+          await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + bindVeriProMember]);
+          const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [bindVeriProMember]);
+          if (!member.rows[0]) return { conflict: 'member_not_found' };
+        }
         const selected = await client.query(
           `SELECT ${NEED_COLUMNS}, ${FUNDED_SQL('charity_needs')} AS has_funding
              FROM charity_needs WHERE id = $1 AND application_id = $2 FOR UPDATE`,
@@ -849,6 +899,8 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         const at = iso(nowMs);
         if (claimedByMemberId) {
           await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['veripro_claim:' + claimedByMemberId]);
+          const member = await client.query('SELECT 1 FROM veripro_members WHERE id = $1 AND deleted_at IS NULL', [claimedByMemberId]);
+          if (!member.rows[0]) return { conflict: 'member_not_found' };
         }
         const locked = await client.query(
           `SELECT status, vendor_address, listing_expires_at, trade_category, application_id, ${FUNDED_SQL('charity_needs')} AS has_funding

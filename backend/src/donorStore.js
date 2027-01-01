@@ -133,6 +133,13 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     bindCharityPortal(store) {
       memorySources.portalStore = store;
     },
+    snapshotReleaseKeys() {
+      const saved = new Map(keys);
+      return () => {
+        keys.clear();
+        for (const [key, value] of saved) keys.set(key, value);
+      };
+    },
     removeUnfundedVendorReleaseKey(needId) {
       keys.delete(needId + ':vendor');
     },

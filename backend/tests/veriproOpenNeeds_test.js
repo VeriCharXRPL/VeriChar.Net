@@ -1,4 +1,5 @@
 'use strict';
+const { seedPgMembers, seedMemoryMember } = require('./helpers/seedVeriproMembers');
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -632,10 +633,12 @@ if (PG_TEST_URL) {
         assert.equal(created.vendorAddress, null);
         assert.equal(created.vendorName, null);
 
+        const m1 = 'm1-' + randomUUID(), m2 = 'm2-' + randomUUID();
+        await seedPgMembers(pool, [{ id: m1, address: pro1Addr }, { id: m2, address: pro2Addr }]);
         // Concurrent atomic claim race in Postgres
         const [c1, c2] = await Promise.all([
-          portalStore.claimNeed(needId, { vendorName: 'Pro One', vendorAddress: pro1Addr, claimedByMemberId: 'm1' }, { account: pro1Addr, method: 'wallet' }, nowMs),
-          portalStore.claimNeed(needId, { vendorName: 'Pro Two', vendorAddress: pro2Addr, claimedByMemberId: 'm2' }, { account: pro2Addr, method: 'wallet' }, nowMs),
+          portalStore.claimNeed(needId, { vendorName: 'Pro One', vendorAddress: pro1Addr, claimedByMemberId: m1 }, { account: pro1Addr, method: 'wallet' }, nowMs),
+          portalStore.claimNeed(needId, { vendorName: 'Pro Two', vendorAddress: pro2Addr, claimedByMemberId: m2 }, { account: pro2Addr, method: 'wallet' }, nowMs),
         ]);
         const won = c1 && !c1.conflict ? c1 : c2;
         const lost = c1 && !c1.conflict ? c2 : c1;
@@ -645,6 +648,7 @@ if (PG_TEST_URL) {
 
         await pool.query('DELETE FROM charity_need_events WHERE need_id = $1', [needId]);
         await pool.query('DELETE FROM charity_needs WHERE id = $1', [needId]);
+        await pool.query('DELETE FROM veripro_members WHERE id = ANY($1::text[])', [[m1, m2]]);
         await pool.query('DELETE FROM applications WHERE id = $1', [appId]);
       } finally {
         await pool.end();
