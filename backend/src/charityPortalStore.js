@@ -216,9 +216,9 @@ function createMemoryCharityPortalStore({ resolveCharity = async () => null, now
       if (!['wallet', 'email', 'account'].includes(authMethod)) throw new Error('invalid auth method');
       sessions.set(tokenHash, { applicationId, address, expiresAt: iso(expiresAt), revokedAt: null, authMethod, accountId, accountSessionFamily });
     },
-    async getSession(tokenHash, nowMs = now()) {
+    async getSession(tokenHash, nowMs = now(), { forLogout = false } = {}) {
       const s = sessions.get(tokenHash);
-      if (!s || s.revokedAt || Date.parse(s.expiresAt) <= nowMs) return null;
+      if (!s || (!forLogout && (s.revokedAt || Date.parse(s.expiresAt) <= nowMs))) return null;
       return {
         applicationId: s.applicationId, address: s.address, expiresAt: s.expiresAt, authMethod: s.authMethod,
         ...(s.authMethod === 'account' ? { accountId: s.accountId || null, accountSessionFamily: s.accountSessionFamily || null } : {}),
@@ -704,11 +704,11 @@ function createPgCharityPortalStore({ pool, allocateTag = allocateDestinationTag
         [tokenHash, applicationId, address, iso(expiresAt), authMethod]
       );
     },
-    async getSession(tokenHash, nowMs = Date.now()) {
+    async getSession(tokenHash, nowMs = Date.now(), { forLogout = false } = {}) {
       const { rows } = await getPool().query(
         `SELECT * FROM charity_sessions
-         WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
-        [tokenHash, iso(nowMs)]
+         WHERE token_hash = $1 AND ($3::boolean OR (revoked_at IS NULL AND expires_at > $2))`,
+        [tokenHash, iso(nowMs), forLogout]
       );
       if (!rows[0]) return null;
       return {

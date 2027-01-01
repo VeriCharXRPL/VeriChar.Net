@@ -637,6 +637,7 @@ function createApiServer({
     loadAccountSessionFromRequest: handleAccount.loadAccountSessionFromRequest,
     isAccountSessionFamilyLive: handleAccount.isAccountSessionFamilyLive,
     revokeAccountSession: handleAccount.revokeAccountSession,
+    revokeAccountSessionFamily: handleAccount.revokeAccountSessionFamily,
   });
   const handleDeliveries = createDeliveryRoutes({
     sendJson,

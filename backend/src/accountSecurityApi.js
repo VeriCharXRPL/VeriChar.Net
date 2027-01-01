@@ -2504,7 +2504,17 @@ function createAccountSecurityRoutes({
   };
   handleAccount.isAccountSessionFamilyLive = async (accountId, familyId) => {
     if (!accountId || !familyId) return false;
-    return store.isAccountSessionFamilyLive(accountId, familyId);
+    return store.isAccountSessionFamilyLive(accountId, familyId, now());
+  };
+  handleAccount.revokeAccountSessionFamily = async (accountId, familyId) => {
+    if (!accountId || !familyId) return;
+    const at = now();
+    let live = [];
+    try { live = (await store.listAccountSessions(accountId, at)).filter((s) => s.familyId === familyId); }
+    catch { console.error('Mobile push device lookup failed.'); }
+    await store.revokeSessionFamily(familyId, at);
+    await revokeBridgedCharitySessions({ accountId, familyId }, at);
+    for (const s of live) await stopPush('session', s.tokenHash, 'logout');
   };
   handleAccount.revokeAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return false;

@@ -569,11 +569,13 @@ function createMemoryAccountSecurityStore({ now = Date.now } = {}) {
         if (replacedByHash && !s.replacedByHash) s.replacedByHash = replacedByHash;
       }
     },
-    async isAccountSessionFamilyLive(accountId, familyId) {
+    async isAccountSessionFamilyLive(accountId, familyId, nowMs = now()) {
       const a = accounts.get(accountId);
       if (!a || a.deletedAt || !familyId) return false;
       for (const s of sessions.values()) {
-        if (s.accountId === accountId && s.familyId === familyId && !s.revokedAt) return true;
+        if (s.accountId === accountId && s.familyId === familyId && !s.revokedAt
+            && Date.parse(s.expiresAt) > nowMs
+            && (!s.absoluteExpiresAt || Date.parse(s.absoluteExpiresAt) > nowMs)) return true;
       }
       return false;
     },
@@ -1231,11 +1233,11 @@ function createPgAccountSecurityStore({ pool } = {}) {
       );
       return rowCount;
     },
-    async isAccountSessionFamilyLive(accountId, familyId) {
+    async isAccountSessionFamilyLive(accountId, familyId, nowMs = Date.now()) {
       if (!familyId) return false;
       const { rows } = await q(
-        'SELECT 1 FROM account_sessions a JOIN account_security s ON s.account_id = a.account_id WHERE a.account_id = $1 AND a.family_id = $2 AND a.revoked_at IS NULL AND s.deleted_at IS NULL LIMIT 1',
-        [accountId, familyId]);
+        'SELECT 1 FROM account_sessions a JOIN account_security s ON s.account_id = a.account_id WHERE a.account_id = $1 AND a.family_id = $2 AND a.revoked_at IS NULL AND s.deleted_at IS NULL AND a.expires_at > $3 AND (a.absolute_expires_at IS NULL OR a.absolute_expires_at > $3) LIMIT 1',
+        [accountId, familyId, iso(nowMs)]);
       return rows.length > 0;
     },
     async listAccountSessions(accountId, nowMs = Date.now()) {

@@ -156,6 +156,7 @@ function createCharityPortalRoutes({
   loadAccountSessionFromRequest = null,
   isAccountSessionFamilyLive = null,
   revokeAccountSession = null,
+  revokeAccountSessionFamily = null,
   production = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER),
   corsOrigins = null,
 }) {
@@ -310,9 +311,15 @@ function createCharityPortalRoutes({
    * Shared tail of every sign-in: store a hashed session token and answer 201.
    * authMethod 'wallet' records wallet-proof evidence for the reviewer checklist.
    */
-  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs, accountId = null, accountSessionFamily = null }) {
+  async function establishSession(request, response, { application, privateData, address, authMethod, nowMs, accountId = null, accountSessionFamily = null, accountExpiresAt = null }) {
     const token = createSessionToken();
-    const expiresAt = new Date(nowMs + SESSION_TTL_SECONDS * 1000).toISOString();
+    const expiresMs = authMethod === 'account'
+      ? Math.min(nowMs + SESSION_TTL_SECONDS * 1000, accountExpiresAt)
+      : nowMs + SESSION_TTL_SECONDS * 1000;
+    if (!Number.isFinite(expiresMs) || (authMethod === 'account' && expiresMs <= nowMs)) {
+      return sendJson(response, 401, { error: 'session_expired_or_invalid' });
+    }
+    const expiresAt = new Date(expiresMs).toISOString();
     try {
       await portalStore.createSession({
         tokenHash: hashSessionToken(token), applicationId: application.id, address, expiresAt, authMethod,
@@ -340,7 +347,10 @@ function createCharityPortalRoutes({
         console.error('Wallet-proof evidence could not be recorded.');
       }
     }
-    setPortalSessionCookie(request, response, token, { production });
+    setPortalSessionCookie(request, response, token, {
+      production,
+      ...(authMethod === 'account' ? { maxAgeSeconds: Math.max(1, Math.floor((expiresMs - now()) / 1000)) } : {}),
+    });
     return sendJson(response, 201, {
       session: { token, expiresAt, address, network: NETWORK, authMethod },
       charity: charityProfile(application, privateData, { address, authMethod }),
@@ -500,6 +510,9 @@ function createCharityPortalRoutes({
       authMethod: 'account',
       accountId: bridged.session.accountId,
       accountSessionFamily: source.session.familyId,
+      accountExpiresAt: source.session.absoluteExpiresAt
+        ? Math.min(Date.parse(source.session.expiresAt), Date.parse(source.session.absoluteExpiresAt))
+        : Date.parse(source.session.expiresAt),
       nowMs: now(),
     });
   }
@@ -984,7 +997,14 @@ function createCharityPortalRoutes({
         return true;
       }
       try {
-        await portalStore.revokeSession(hashSessionToken(token), now());
+        const tokenHash = hashSessionToken(token);
+        const current = await portalStore.getSession(tokenHash, now(), { forLogout: true });
+        if (current && current.authMethod === 'account' && current.accountId && current.accountSessionFamily) {
+          // End the account first so a failed request can be retried with this portal token.
+          if (typeof revokeAccountSessionFamily !== 'function') throw new Error('account session revocation unavailable');
+          await revokeAccountSessionFamily(current.accountId, current.accountSessionFamily);
+        }
+        await portalStore.revokeSession(tokenHash, now());
         clearPortalSessionCookie(request, response, { production });
         sendJson(response, 200, { signedOut: true });
       } catch {
