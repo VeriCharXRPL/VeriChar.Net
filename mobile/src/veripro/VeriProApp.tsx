@@ -6,7 +6,7 @@
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -31,6 +31,7 @@ import { AmountReveal, AmountText } from '../ui/Amount.tsx';
 import { toggleReveal } from '../ui/money.ts';
 import { Body, Button, Check, Field, Note, Title } from '../ui/kit.tsx';
 import { TestnetBanner } from '../ui/TestnetBanner.tsx';
+import { LOGO_MARK_SOURCE as logo } from '../assets/logoMark.ts';
 import { entryTheme, theme } from '../ui/theme.ts';
 import { AppLockedContext, LockScreen } from '../screens/LockScreen.tsx';
 import { createAppLock, renderLockGate } from '../auth/appLock.ts';
@@ -77,15 +78,51 @@ function sayPro(e: unknown): string {
   return gateCopy(code) ?? VERIPRO_COPY[code] ?? 'Something went wrong. Nothing was sent. Try again.';
 }
 
+function veriproXamanCopy(o: Outcome): string {
+  if (o.state === 'error' && o.code && VERIPRO_COPY[o.code]) return VERIPRO_COPY[o.code]!;
+  return outcomeCopy(o);
+}
+
+function VeriProHeader() {
+  return (
+    <View style={st.header}>
+      <View style={st.brand} accessible accessibilityRole="header" accessibilityLabel="VeriPro Job Connector">
+        <Image source={logo} style={st.logo} resizeMode="contain" />
+        <View style={st.brandWrap}>
+          <Text style={st.brandName} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
+          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
+        </View>
+      </View>
+      <TestnetBanner />
+    </View>
+  );
+}
+
 function Chips({ options, value, onChange, labelOf }: { options: readonly string[]; value: string; onChange: (v: string) => void; labelOf: (v: string) => string }) {
   return (
-    <View style={st.chips}>
-      {options.map((o) => (
-        <Pressable key={o} onPress={() => onChange(o)} accessibilityRole="button" accessibilityState={{ selected: value === o }} accessibilityLabel={labelOf(o)}
-          style={[st.chip, value === o && st.chipOn]}>
-          <Text style={[st.chipText, value === o && st.chipTextOn]}>{labelOf(o)}</Text>
-        </Pressable>
-      ))}
+    <View style={st.chipsBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={st.chips}
+        keyboardShouldPersistTaps="handled"
+      >
+        {options.map((o) => {
+          const on = value === o;
+          return (
+            <Pressable
+              key={o}
+              onPress={() => onChange(o)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={labelOf(o)}
+              style={({ pressed }) => [st.chip, on && st.chipOn, pressed && st.pressed]}
+            >
+              <Text style={[st.chipText, on && st.chipTextOn]} numberOfLines={1}>{labelOf(o)}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 }
@@ -335,13 +372,7 @@ export function VeriProApp() {
     {renderLockGate(appLock, 'veripro', () => (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <View style={st.header}>
-        <View style={st.brandWrap} accessible accessibilityRole="header" accessibilityLabel="VeriPro">
-          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
-          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
-        </View>
-        <TestnetBanner />
-      </View>
+      <VeriProHeader />
       <View style={st.body}>
         {tab === 'jobs' ? <JobsTab key={session?.memberId ?? 'public'} api={api} session={session} onProof={(id) => { setProofJob(id); setTab('proof'); }} /> : null}
         {tab === 'post' ? <PostTab api={api} session={session} onNeedSignIn={() => setTab('account')} /> : null}
@@ -354,7 +385,7 @@ export function VeriProApp() {
       <View style={st.tabs} accessibilityRole="tablist">
         {([['jobs', 'Jobs'], ['post', 'Post'], ['proof', 'Proof'], ['earnings', 'Earnings'], ['account', signedIn ? 'Account' : 'Sign in']] as const).map(([id, label]) => (
           <Pressable key={id} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityState={{ selected: tab === id }} accessibilityLabel={label} style={[st.tab, tab === id && st.tabOn]}>
-            <Text style={[st.tabText, tab === id && st.tabTextOn]}>{label}</Text>
+            <Text style={[st.tabText, tab === id && st.tabTextOn]} numberOfLines={1}>{label}</Text>
           </Pressable>
         ))}
       </View>
@@ -375,13 +406,7 @@ function Shell({ children, footer }: { children: ReactNode; footer?: ReactNode }
   return (
     <SafeAreaView style={st.root} edges={['top', 'bottom', 'left', 'right']}>
       <StatusBar style="light" />
-      <View style={st.header}>
-        <View style={st.brandWrap}>
-          <Text style={st.brand} numberOfLines={1} maxFontSizeMultiplier={1.15}>VeriPro</Text>
-          <Text style={st.brandSmall} numberOfLines={1} maxFontSizeMultiplier={1.15}>Job Connector</Text>
-        </View>
-        <TestnetBanner />
-      </View>
+      <VeriProHeader />
       <ScrollView contentContainerStyle={st.center}>{children}</ScrollView>
       {footer ? <View style={st.footer}>{footer}</View> : null}
     </SafeAreaView>
@@ -488,11 +513,16 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
     <ScrollView contentContainerStyle={st.pad} keyboardShouldPersistTaps="handled">
       {jobs.some((job) => !job.preview && session?.memberId && (job.posterMemberId === session.memberId || job.acceptedProId === session.memberId))
         ? <PrivateScreen name="veripro-accepted-jobs" /> : null}
-      <Title>Open jobs</Title>
+      <View style={st.titleRow}>
+        <View style={st.titleFlex}><Title>Open jobs</Title></View>
+        <Pressable onPress={() => { void load(); }} accessibilityRole="button" accessibilityLabel="Refresh"
+          style={({ pressed }) => [st.actionPill, pressed && st.pressed]}>
+          <Text style={st.actionPillText}>Refresh</Text>
+        </Pressable>
+      </View>
       <Body muted>Plain dollar amounts. Tap an amount to see how it settles. Platform fee is 0%.</Body>
       <Field label="Search" value={q} onChangeText={setQ} onSubmitEditing={() => { void load(); }} placeholder="Title, area, or trade" returnKeyType="search" />
       <Chips options={['', ...TRADE_CATEGORIES]} value={trade} onChange={setTrade} labelOf={(v) => (v ? TRADE_LABEL[v] ?? v : 'All trades')} />
-      <Button label="Refresh" kind="ghost" onPress={() => { void load(); }} />
       {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       {memberStatusMessage ? <Body muted>{memberStatusMessage}</Body>
         : jobs.length === 0 ? <Body muted>No open jobs match this search.</Body> : null}
@@ -502,16 +532,21 @@ function JobsTab({ api, session, onProof }: { api: Api; session: SavedSession | 
         const preview = job.preview || (!ownPoster && !ownClaim);
         return (
           <View key={job.needId} style={st.card}>
-            <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
-            {preview ? <>
-              <Body muted>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Body>
-              <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
-            </> : <>
-              <Body muted>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Body>
+            {preview ? (
+              <View style={st.cardHead}>
+                <View style={st.cardHeadText}>
+                  <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+                  <Text style={st.cardMeta}>{[TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory, job.area ? areaLabel(job.area) : job.postalCode ? 'ZIP code: ' + job.postalCode : ''].filter(Boolean).join(' · ')}</Text>
+                </View>
+                <Text style={st.amount}>{amountView(job as unknown as Record<string, unknown>).text}</Text>
+              </View>
+            ) : <>
+              <Text style={st.cardTitle}>{job.item != null ? String(job.quantity) + ' × ' + job.item : job.jobTitle}</Text>
+              <Text style={st.cardMeta}>{(TRADE_LABEL[job.tradeCategory] ?? job.tradeCategory) + ' · ' + job.jurisdiction + ' · ' + (WING_LABEL[job.sourceWing] ?? job.sourceWing)}</Text>
               <AmountText sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} onToggle={() => setOpenAmt(toggleReveal(openAmt, job.needId))} style={st.amount} />
               <AmountReveal sources={[job as unknown as Record<string, unknown>]} open={openAmt === job.needId} style={st.reveal} />
               <Body>{job.scopeSummary}</Body>
-              <Body muted>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Body>
+              <Text style={st.cardMeta}>{(job.posterOrganization ?? 'Posted job') + ' · ' + (JOB_STATUS_LABEL[job.status] ?? job.status)}</Text>
             </>}
             <Button label="Accept" onPress={() => { void accept(job); }} busy={busy === job.needId} />
             {!preview ? <Button label="Live status" kind="ghost" onPress={() => onProof(job.needId)} /> : null}
@@ -878,6 +913,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
   const [emailCode, setEmailCode] = useState('');
   const [shownCode, setShownCode] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
+  const [regMsg, setRegMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<{ signUrl: string; expiresAt: string } | null>(null);
   const [sheetStatus, setSheetStatus] = useState<string | null>(null);
@@ -941,12 +977,16 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   const onXamanOutcome = useCallback(async (o: Outcome) => {
     if (o.state === 'none' || o.state === 'foreign_link') return;
-    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up') {
-      let remaining: PendingRequest | null = null;
+    let remaining: PendingRequest | null = null;
+    if (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up' || (o.state === 'error' && !o.cleared)) {
       try { remaining = await xamanSession.load(); } catch { remaining = null; }
-      if (!remaining) return;
+      if (!remaining && (o.state === 'pending' || o.state === 'busy' || o.state === 'step_up')) return;
     }
-    if (o.state === 'pending' || o.state === 'busy') { setSheetStatus(outcomeCopy(o)); return; }
+    if (o.state === 'pending' || o.state === 'busy') {
+      if (remaining?.signUrl) setSheet((cur) => cur ?? { signUrl: remaining!.signUrl!, expiresAt: remaining!.expiresAt });
+      setSheetStatus(veriproXamanCopy(o));
+      return;
+    }
     if (o.state === 'done') {
       const r = o.result as { session?: { token: string; expiresAt: string; address: string }; member?: VeriProMember };
       setSheet(null); setSheetStatus(null);
@@ -956,12 +996,13 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       setMsg({ kind: 'ok', text: 'Signed in.' });
       return;
     }
-    if (o.state === 'error' && !o.cleared && (await xamanSession.load())) {
-      setSheetStatus(outcomeCopy(o));
+    if (o.state === 'error' && !o.cleared && remaining) {
+      if (remaining.signUrl) setSheet((cur) => cur ?? { signUrl: remaining.signUrl!, expiresAt: remaining.expiresAt });
+      setSheetStatus(veriproXamanCopy(o));
       return;
     }
     setSheet(null); setSheetStatus(null);
-    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: outcomeCopy(o) });
+    setMsg({ kind: o.state === 'rejected' || o.state === 'expired' ? 'warn' : 'err', text: veriproXamanCopy(o) });
   }, [onSession, xamanSession]);
 
   const deliverXamanOutcome = useCallback(async (o: Outcome) => {
@@ -1035,23 +1076,23 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 
   const register = async () => {
     const built = buildRegisterBody({ memberRole: role, organizationName: org, tradeCategory: trade, jurisdiction: area, xrplAddress: address, recordSource: source, recordId, sourceUrl, contactEmail: email });
-    if (!built.ok) return setMsg({ kind: 'err', text: built.problem });
-    setBusy(true); setMsg(null);
+    if (!built.ok) return setRegMsg({ kind: 'err', text: built.problem });
+    setBusy(true); setRegMsg(null);
     try {
       const r = await api.register(built.body);
       setMemberId(r.member.id);
       setShownCode(r.emailVerification.testChallengeToken ?? null);
-      setMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+      setRegMsg({ kind: 'ok', text: 'Registration received. Confirm your email, then wait for review. You can sign in with Xaman after you are verified.' });
+    } catch (e) { setRegMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
   };
 
   const confirmEmail = async () => {
     if (!memberId) return;
-    setBusy(true); setMsg(null);
+    setBusy(true); setRegMsg(null);
     try {
       await api.verifyEmail(memberId, emailCode.trim());
-      setMsg({ kind: 'ok', text: 'Email confirmed. A reviewer checks your public record before you can sign in.' });
-    } catch (e) { setMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
+      setRegMsg({ kind: 'ok', text: 'Email confirmed. A reviewer checks your public record before you can sign in.' });
+    } catch (e) { setRegMsg({ kind: 'err', text: sayPro(e) }); } finally { setBusy(false); }
   };
 
   const signIn = async () => {
@@ -1119,6 +1160,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
       <Title>Sign in with Xaman</Title>
       <Body muted>Verified members sign in with Xaman. New members register with a public record and an email first.</Body>
       <Button label="Sign in with Xaman" onPress={() => { void signIn(); }} busy={busy} />
+      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
       <XamanSheet
         visible={!!sheet}
         purpose="Approve the sign-in in Xaman, then come back here."
@@ -1151,6 +1193,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
         }}
       />
 
+      <View style={st.divider} />
       <Title>Register</Title>
       <Text style={st.label}>I am a</Text>
       <Chips options={MEMBER_ROLES} value={role} onChange={(v) => setRole(v as MemberRole)} labelOf={(v) => ROLE_LABEL[v as MemberRole] ?? v} />
@@ -1172,7 +1215,7 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
           <Button label="Confirm email" kind="ghost" onPress={() => { void confirmEmail(); }} />
         </>
       ) : null}
-      {msg ? <Note kind={msg.kind}>{msg.text}</Note> : null}
+      {regMsg ? <Note kind={regMsg.kind}>{regMsg.text}</Note> : null}
     </ScrollView>
   );
 }
@@ -1180,28 +1223,40 @@ function AccountTab({ api, accountApi, session, onSession, active, onPayoutSaved
 const st = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
   lockCover: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: entryTheme.bg, opacity: 1, zIndex: 100, elevation: 100 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.space.side, paddingVertical: 12, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
-  brandWrap: { flex: 1, minWidth: 0, paddingRight: 4 },
-  brand: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 20, lineHeight: 24, includeFontPadding: false, paddingRight: 4 },
-  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 12, lineHeight: 16, letterSpacing: 0.6, includeFontPadding: false, paddingRight: 4 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11, gap: 10, borderBottomWidth: 1, borderColor: theme.line },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 },
+  logo: { width: 26, height: 26, flexShrink: 0 },
+  brandWrap: { flex: 1, minWidth: 0 },
+  brandName: { color: theme.ink, fontFamily: theme.font.heading, fontSize: 19, lineHeight: 22, letterSpacing: -0.2, includeFontPadding: false },
+  brandSmall: { color: theme.champ, fontFamily: theme.font.medium, fontSize: 11, lineHeight: 14, letterSpacing: 1.1, textTransform: 'uppercase', includeFontPadding: false },
   body: { flex: 1 },
   center: { padding: theme.space.side, gap: 12, alignItems: 'stretch' },
-  pad: { padding: theme.space.side, gap: 10, paddingBottom: 28 },
+  pad: { paddingHorizontal: theme.space.side, paddingTop: 14, paddingBottom: 28, gap: 10 },
   footer: { padding: theme.space.side },
-  tabs: { flexDirection: 'row', flexWrap: 'wrap', borderTopWidth: 1, borderColor: theme.line, backgroundColor: theme.bg2 },
-  tab: { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', maxWidth: '100%', minHeight: 52, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  tabOn: { borderTopWidth: 2, borderTopColor: theme.champ },
-  tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 14 },
-  tabTextOn: { color: theme.ink },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: theme.minTarget, paddingHorizontal: 12, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.pillBorder, alignItems: 'center', justifyContent: 'center' },
-  chipOn: { backgroundColor: theme.panel2, borderColor: theme.champ },
-  chipText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 14 },
-  chipTextOn: { color: theme.ink },
-  card: { borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, borderRadius: theme.radius.card, padding: 12, gap: 8 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  titleFlex: { flex: 1, minWidth: 0 },
+  actionPill: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  actionPillText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 13.5 },
+  divider: { height: 1, backgroundColor: theme.line, marginVertical: 6 },
+  tabs: { flexDirection: 'row', borderTopWidth: 1, borderColor: theme.line2, backgroundColor: theme.bg2 },
+  tab: { flex: 1, minHeight: 54, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderTopWidth: 2, borderTopColor: 'transparent' },
+  tabOn: { borderTopColor: theme.champ },
+  tabText: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 13.5 },
+  tabTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
+  chipsBar: { marginHorizontal: -theme.space.side, borderBottomWidth: 1, borderColor: theme.line },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: theme.space.side, paddingTop: 2, paddingBottom: 10, paddingRight: 28 },
+  chip: { minHeight: theme.minTarget, paddingHorizontal: 14, borderRadius: theme.radius.chip, borderWidth: 1, borderColor: theme.line2, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  chipOn: { backgroundColor: 'rgba(110,160,230,.15)', borderColor: theme.champ },
+  chipText: { color: theme.soft, fontFamily: theme.font.medium, fontSize: 13.5 },
+  chipTextOn: { color: theme.ink, fontFamily: theme.font.semibold },
+  pressed: { opacity: 0.78 },
+  card: { borderWidth: 1, borderColor: theme.line2, backgroundColor: theme.panel, borderRadius: theme.radius.card, padding: 14, gap: 10 },
   cardOn: { borderColor: theme.champ },
-  cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 17 },
-  amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 20 },
+  cardHead: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  cardHeadText: { flex: 1, minWidth: 0, gap: 3 },
+  cardTitle: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 16, lineHeight: 21 },
+  cardMeta: { color: theme.muted, fontFamily: theme.font.body, fontSize: 13.5, lineHeight: 18 },
+  amount: { color: theme.ink, fontFamily: theme.font.semibold, fontSize: 18, lineHeight: 22, flexShrink: 0 },
   reveal: { color: theme.cy, fontFamily: theme.font.medium, fontSize: 14 },
   label: { color: theme.muted, fontFamily: theme.font.medium, fontSize: 12.5 },
 });
