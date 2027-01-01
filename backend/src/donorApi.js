@@ -52,7 +52,7 @@ const { escrowBelongsToRequest } = require('./donorGiftOwnership');
 const { randomUUID, randomBytes, createHash, createHmac, hkdfSync, timingSafeEqual } = require('node:crypto');
 const xrpl = require('xrpl');
 const records = require('./branchRecords');
-const { presentNeed } = require('./charityPortal');
+const { presentNeed, dropsToXrpString } = require('./charityPortal');
 const { maskCharity, protectedApplication, isProtectedCharity, PROTECTED_CHARITY } = require('./charityBio');
 const { needArea } = require('./charityArea');
 const { clientIp, createSlidingWindow } = require('./securityHeaders');
@@ -65,7 +65,7 @@ const { shippingSnapshotOf } = require('./shippingTiers');
 
 const { recordProtocolCounter } = require('./monitoring');
 const partyKeys = require('./partyKeys');
-const { setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
+const { readDonorGiftEntries, setXamanResumeCookie, verifyXamanResumeCookie, clearXamanResumeCookie, clearGoneXamanResumeCookie } = require('./xamanResumeCookie');
 const { verifySignedSignIn, verifySignedMemoBlob, verifySignedTxPayload } = require('./xamanSignIn');
 const { startLedgerIndex, LedgerUnavailable, tracksLedgerWait, ledgerWaitEnded, prepareNoLls, judgeNoLastLedger } = require('./escrowLedgerWait');
 const { toXrplTime, fromXrplTime } = require('./xrplEpoch');
@@ -636,6 +636,171 @@ function createDonorRoutes({
       expectedAccount: reqRecord.donorAccount || null,
       expiresAtMs: Date.parse(reqRecord.expiresAt),
       nowMs: now(),
+    });
+  }
+
+  /**
+   * The owner returns to a prepared gift from another tab, browser or device.
+   * Returns the same reservation, condition, amount and transaction; creates nothing.
+   */
+  async function handleResume(request, response) {
+    const body = await readObjectBody(request, response);
+    if (!body) return undefined;
+    if (Object.keys(body).some((k) => k !== 'needId' && k !== 'giftId')) return sendJson(response, 400, { error: 'unknown_field' });
+    const uuid = new RegExp('^' + UUID + '$', 'i');
+    for (const k of ['needId', 'giftId']) {
+      if (body[k] !== undefined && (typeof body[k] !== 'string' || !uuid.test(body[k]))) return sendJson(response, 400, { error: 'unknown_field' });
+    }
+    const nowMs = now();
+    const address = await signedAccountAddress(request);
+    const active = (r) => r.status === 'started' && (r.xamanHold === true || r.noLlsPending === true || Date.parse(r.expiresAt) > nowMs);
+    const owned = (r) => Boolean((address && r.donorAccount === address) || giftCookieMatches(request, r));
+
+    let rec = null;
+    const candidates = new Map();
+    if (body.giftId) {
+      const r = await donorStore.getRequest(body.giftId.toLowerCase());
+      if (!r || !owned(r)) return sendJson(response, 404, { error: 'gift_not_found' });
+      rec = r;
+    } else {
+      if (address) for (const r of await listRequests(address)) if (owned(r)) candidates.set(r.id, r);
+      for (const entry of readDonorGiftEntries(request)) {
+        if (candidates.has(entry.id)) continue;
+        const r = await donorStore.getRequest(entry.id);
+        if (r && owned(r)) candidates.set(r.id, r);
+      }
+      const mine = [...candidates.values()]
+        .filter((r) => r.status === 'started' && (!body.needId || r.needId === body.needId.toLowerCase()))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      rec = mine.find(active) || null;
+    }
+    const matches = (e, r) => escrowBelongsToRequest(e, r)
+      && e.amount != null && String(e.amount) === String(r.amountDrops);
+    const ledgerLists = new Map();
+    let ledgerChecked = false;
+    // The hold may end after the donor signed. Recover an escrow already on the ledger;
+    // an unsigned expired gift releases the need as before.
+    if (!rec && !body.giftId && ledger && typeof ledger.listEscrowsTo === 'function') {
+      const past = [...candidates.values()]
+        .filter((r) => r.status === 'started' && !active(r)
+          && (!body.needId || r.needId === body.needId.toLowerCase())
+          && r.cancelAfter != null && Number.isInteger(Number(r.cancelAfter))
+          && fromXrplTime(Number(r.cancelAfter)) > nowMs)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      for (const old of past) {
+        const oldNeed = await loadNeed(old.needId);
+        if (!oldNeed || oldNeed.need.vendorAddress !== old.destination) continue;
+        const linkedEscrows = await deliveryStore.listEscrowsForNeeds([old.needId]);
+        if (linkedEscrows.some((e) => escrowBelongsToRequest(e, old)
+          || ((e.status === 'funded' || e.status === 'released') && !old.rolledOverFromEscrowId))) continue;
+        if (old.method === 'xaman' && !old.payloadUuid) continue;
+        const byOwner = Boolean(old.donorAccount && typeof ledger.listEscrowsOwnedBy === 'function');
+        const key = byOwner ? 'owner:' + old.donorAccount : old.destination;
+        if (!ledgerLists.has(key)) {
+          if (!ledgerChecked) {
+            if (!ledgerAllowed(response)) return undefined;
+            ledgerChecked = true;
+          }
+          try {
+            const list = byOwner ? await ledger.listEscrowsOwnedBy(old.donorAccount) : await ledger.listEscrowsTo(old.destination);
+            ledgerLists.set(key, list || []);
+          } catch {
+            return sendJson(response, 502, { error: 'testnet_unavailable' });
+          }
+        }
+        const match = ledgerLists.get(key).find((e) => matches(e, old) && e.createTxHash);
+        if (match) {
+          rec = old;
+          ledgerLists.set(old.destination, [match]);
+          break;
+        }
+      }
+    }
+    if (!rec) return sendJson(response, 200, { network: NETWORK, gift: null });
+
+    const linkedView = (e) => ({
+      network: NETWORK,
+      state: 'linked',
+      gift: { id: rec.id, needId: rec.needId, createTxHash: e.createTxHash || null, createTxUrl: gifts.explorerTx(e.createTxHash) },
+      escrow: { owner: e.owner || rec.donorAccount },
+    });
+    const loaded = await loadNeed(rec.needId);
+    if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
+    const title = `${loaded.need.quantity} × ${loaded.need.item}`;
+    const existing = (await deliveryStore.listEscrowsForNeeds([rec.needId]))
+      .find((e) => escrowBelongsToRequest(e, rec));
+    if (rec.status === 'linked' || existing) {
+      const e = existing || (rec.escrowId ? await deliveryStore.getEscrow(rec.escrowId) : null);
+      return sendJson(response, 200, { ...linkedView(e || rec), title });
+    }
+    if (rec.status !== 'started') return sendJson(response, 404, { error: 'gift_not_found' });
+    if (!ledgerChecked && !ledgerAllowed(response)) return undefined;
+
+    let landedTxHash = null;
+    try {
+      if (ledger && typeof ledger.listEscrowsTo === 'function') {
+        const list = ledgerLists.has(rec.destination) ? ledgerLists.get(rec.destination) : await ledger.listEscrowsTo(rec.destination);
+        const match = (list || []).find((e) => matches(e, rec));
+        if (match && match.createTxHash) landedTxHash = String(match.createTxHash).toUpperCase();
+      }
+    } catch {
+      return sendJson(response, 502, { error: 'testnet_unavailable' });
+    }
+
+    const tx = gifts.buildDonorEscrowCreate({
+      need: { ...loaded.need, vendorAddress: rec.destination, destinationTag: Number(rec.destinationTag), totalDrops: rec.amountDrops },
+      condition: rec.condition,
+      account: rec.donorAccount || null,
+      nowMs,
+      lastLedgerSequence: rec.method === 'manual' ? rec.lastLedgerSequence : null,
+    });
+    tx.CancelAfter = Number(rec.cancelAfter);
+    if (rec.rolledOverFromEscrowId) {
+      const original = await deliveryStore.getEscrow(rec.rolledOverFromEscrowId);
+      if (!original) return sendJson(response, 404, { error: 'escrow_not_found' });
+      tx.Memos.push(gifts.buildRolloverMemo({
+        rolledOverFromEscrowId: original.id,
+        previousCancelAfter: original.cancelAfter,
+        newCancelAfter: Number(rec.cancelAfter),
+        originalOwner: original.owner,
+        originalSequence: Number(original.sequence),
+      }));
+    }
+    let xaman = null;
+    let autoFinish = Boolean(landedTxHash);
+    if (rec.method === 'xaman') {
+      if (!rec.payloadUuid) return sendJson(response, 503, { error: 'xaman_unavailable' });
+      const uuidPayload = rec.payloadUuid;
+      xaman = {
+        signUrl: `https://xumm.app/sign/${uuidPayload}`,
+        qrUrl: `https://xumm.app/sign/${uuidPayload}_q.png`,
+        websocketUrl: `wss://xumm.app/sign/${uuidPayload}`,
+      };
+      autoFinish = true;
+    }
+    const keys = await donorStore.getReleaseKeys(rec.needId);
+    const kit = await donorStore.getReleaseKit(rec.condition);
+    response.setHeader('cache-control', 'no-store');
+    return sendJson(response, 200, {
+      network: NETWORK,
+      state: 'started',
+      title,
+      vendorName: loaded.need.vendorName || '',
+      gift: {
+        id: rec.id, method: rec.method, needId: rec.needId, destinationTag: Number(rec.destinationTag),
+        heldUntil: heldUntilOf(rec), condition: rec.condition, amountDrops: String(rec.amountDrops),
+        amountXrp: dropsToXrpString(rec.amountDrops), account: rec.donorAccount || null,
+      },
+      releaseKit: {
+        url: `/v1/custody/release-kits/${rec.condition}`,
+        keys: { vendor: keys && keys.vendor ? keys.vendor.keyId : '', charity: keys && keys.charity ? keys.charity.keyId : '' },
+      },
+      kitBackup: kit ? buildReleaseKitBackup(kit, { network: NETWORK, exportedAt: new Date(nowMs).toISOString() }) : null,
+      unsignedTx: landedTxHash ? null : tx,
+      ...(landedTxHash ? { landedTxHash } : {}),
+      ...(xaman ? { xaman } : {}),
+      autoFinish,
+      expired: !active(rec),
     });
   }
 
@@ -1694,6 +1859,11 @@ function createDonorRoutes({
       if (path === '/v1/donor/gifts/records' || path === '/v1/donor/gifts/records.csv') {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
         return await handleGiftRecords(request, response, url), true;
+      }
+      if (path === '/v1/donor/resume') {
+        if (request.method !== 'POST') return methodNotAllowed(response, 'POST'), true;
+        await handleResume(request, response);
+        return true;
       }
       for (const [re, handler] of [[ROUTES.quote, handleQuote], [ROUTES.start, handleStart], [ROUTES.finish, handleFinish], [ROUTES.refundXaman, handleRefundXaman], [ROUTES.refundStatus, handleRefundStatus], [ROUTES.rollover, handleRollover]]) {
         const m = re.exec(path);
