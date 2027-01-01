@@ -787,7 +787,7 @@ describe(`donor API (${label})`, { skip }, () => {
     const { verifySignedMemoBlob } = require('../../src/xamanSignIn');
     assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress, payloadUuid: created.uuid }).valid, true, 'anyone can re-check the registration with its payload UUID');
     assert.equal(verifySignedMemoBlob(done.body.key.signedBlob, { message: kitLib.canonicalize(statement), address: vendor.classicAddress }).valid, false, 'extra xaman-signin memo is rejected when payloadUuid is omitted');
-    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 410, 'one use');
+    assert.equal((await call('POST', finishUrl, { body: { requestSecret: start.body.requestSecret } })).status, 200, 'a repeat finish returns the registered key');
     assert.equal((await call('POST', keysUrl, { body: xBody })).body.alreadyRegistered, true);
     const other = await kitLib.generateDeviceKeyPair();
     assert.equal((await call('POST', keysUrl, { body: { ...xBody, publicKeyJwk: other.publicKeyJwk } })).body.error, 'release_key_already_registered');
@@ -1270,7 +1270,9 @@ describe(`donor API (${label})`, { skip }, () => {
       assert.equal(clearsCookie(r), true, outcome + ' ' + JSON.stringify(r));
       if (outcome === 'declined' || outcome === 'expired' || outcome === 'success') {
         r = await send(url, {}, cookie);
-        assert.equal(r.status, 410, outcome + ': replay');
+        // A decline is kept, so a replay still says declined (409) instead of expired.
+        // A registered request answers with its key again.
+        assert.equal(r.status, { declined: 409, success: 200 }[outcome] ?? 410, outcome + ': replay');
         assert.equal(clearsCookie(r), true, outcome + ': replay clears');
       }
     }

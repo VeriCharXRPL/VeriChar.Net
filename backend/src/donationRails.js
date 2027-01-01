@@ -44,6 +44,7 @@
  */
 
 const { NETWORK, NETWORK_CONFIG } = require('./config');
+const { formatXamanReturnUrl } = require('./mobileReturn');
 const { DEFAULT_CREDENTIAL_EXPIRY_BUFFER_SECONDS, assertCancelAfterWithinCredentialExpiration } = require('./credentialLifecycle');
 const xrpl = require('xrpl');
 const { isPreimageSha256Condition } = require('./condition');
@@ -352,7 +353,7 @@ function buildXamanEscrowPayload(p = {}) {
       submit: true,
       expire: expireMinutes,
       force_network: NETWORK_CONFIG.xamanNetwork,
-      ...(returnUrl ? { return_url: { app: returnUrl, web: returnUrl } } : {}),
+      ...(returnUrl ? { return_url: formatXamanReturnUrl(returnUrl) } : {}),
     },
     custom_meta: {
       ...(identifier ? { identifier } : {}),

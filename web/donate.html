@@ -1192,28 +1192,53 @@ button,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
       <div class="btns"><a class="btn gold" href="${esc(r.body.xaman.signUrl)}" rel="noopener noreferrer">Open Xaman</a><button class="btn" type="button" data-refund-refresh="1">I’ve signed, refresh</button></div>
       <p class="note">After you sign, refresh “My gifts” in a minute to see it returned.</p>`;
     const refreshBtn = box.querySelector('[data-refund-refresh]');
-    if (refreshBtn) refreshBtn.addEventListener('click', () => { if (mineCsvAccount || $('#mineAcct').value.trim()) loadMine(mineCsvAccount || $('#mineAcct').value.trim()); });
     if (refundWatch) { refundWatch.close(); refundWatch = null; }
     const wsUrl = r.body.xaman && r.body.xaman.websocketUrl;
     const refundAccount = mineCsvAccount || $('#mineAcct').value.trim();
-    refundWatch = window.VeriCharXamanWatch(wsUrl, {
-      active: () => document.body.contains(box) && box.contains(refreshBtn),
-      // Read quietly while unsigned so the QR code stays on screen; redraw only when the gift changes.
-      poll: async (w) => {
+    const refundRequestId = r.body.requestId;
+    // Ask this server what Xaman says (it reads the payload with its own secret) and, once
+    // signed, to record the ledger result. The WebSocket only triggers this check.
+    let refundChecking = false;
+    const checkRefund = async (w) => {
+      if (refundChecking) return true;
+      refundChecking = true;
+      try {
+        if (refundRequestId) {
+          const st = await api(`/v1/donor/refund-requests/${refundRequestId}/status`, { method: 'POST', body: {} });
+          if (st.status === 409 && st.body && st.body.error === 'signature_declined') {
+            if (w) w.close();
+            // Redraw My gifts so "Return with Xaman" is back for another try, then say why.
+            if (refundAccount && document.body.contains(box)) await loadMine(refundAccount);
+            const again = $('#refund-' + i);
+            if (again) showMsg(again, 'warn', 'The request was declined in Xaman. You can try again.');
+            return false;
+          }
+          if (st.status === 409 || st.status === 410 || st.status === 404) {
+            // Declined is handled above; expired, failed, or unknown: show My gifts again so the donor can start over.
+            if (w) w.close();
+            if (refundAccount && document.body.contains(box)) await loadMine(refundAccount);
+            return false;
+          }
+        }
+        await api(`/v1/deliveries/escrows/${g.escrow.id}/check`, { method: 'POST', body: {} });
         if (!refundAccount || !CLASSIC_RE.test(refundAccount)) return true;
         const list = await api('/v1/donor/gifts?account=' + encodeURIComponent(refundAccount));
         if (!list.ok) return true;
         const now = (list.body.gifts || []).find((item) => item.escrow && item.escrow.id === g.escrow.id);
         if (!now || now.escrow.status !== g.escrow.status) {
-          w.close();
+          if (w) w.close();
           if (document.body.contains(box)) await loadMine(refundAccount);
+          return false;
         }
         return true;
-      },
-      message: (m, w) => {
-        if (m.signed === true) { w.close(); setTimeout(() => { const account = mineCsvAccount || $('#mineAcct').value.trim(); if (account) loadMine(account); }, 4000); }
-        if (m.signed === false) { w.close(); showMsg(box, 'warn', 'The request was declined in Xaman. You can try again.'); }
-      },
+      } finally { refundChecking = false; }
+    };
+    if (refreshBtn) refreshBtn.addEventListener('click', () => { checkRefund(refundWatch); });
+    refundWatch = window.VeriCharXamanWatch(wsUrl, {
+      active: () => document.body.contains(box) && box.contains(refreshBtn),
+      // Read quietly while unsigned so the QR code stays on screen; redraw only when the gift changes.
+      poll: (w) => checkRefund(w),
+      message: (m, w) => { checkRefund(w); },
     });
   });
 

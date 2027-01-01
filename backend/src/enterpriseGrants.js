@@ -300,6 +300,19 @@ function createEnterpriseGrantRoutes({
       await releaseIfSupported(reqRecord.id);
       return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt });
     }
+    if (found.state === 'waiting_for_ledger' && found.payloadResolved === true && Number.isInteger(found.lastLedgerSequence)
+      && typeof ledger.validatedLedgerIndex === 'function') {
+      let dropped;
+      try {
+        dropped = (await ledger.validatedLedgerIndex()) >= found.lastLedgerSequence;
+      } catch {
+        return sendJson(response, 502, { error: 'testnet_unavailable' });
+      }
+      if (dropped) {
+        await releaseIfSupported(reqRecord.id);
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed' });
+      }
+    }
     if (found.state) return sendJson(response, 202, { network, state: found.state, heldUntil: reqRecord.expiresAt, ...(typeof found.payloadResolved === 'boolean' ? { payloadResolved: found.payloadResolved } : {}) });
     if (!ledgerAllowed(response)) return undefined;
     let created;
@@ -320,7 +333,23 @@ function createEnterpriseGrantRoutes({
     } catch {
       return sendJson(response, 502, { error: 'testnet_unavailable' });
     }
-    if (!created) return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+    // Not validated yet. Once the validated ledger is past the signed transaction's
+    // LastLedgerSequence it can never be included, so end the grant and free the need.
+    if (!created) {
+      let dropped = false;
+      if (Number.isInteger(found.lastLedgerSequence) && typeof ledger.validatedLedgerIndex === 'function') {
+        try {
+          dropped = (await ledger.validatedLedgerIndex()) >= found.lastLedgerSequence;
+        } catch {
+          return sendJson(response, 502, { error: 'testnet_unavailable' });
+        }
+      }
+      if (dropped) {
+        await releaseIfSupported(reqRecord.id);
+        return sendJson(response, 409, { error: 'escrow_tx_failed', txResult: 'LastLedgerSequence passed', ...(found.hash ? { createTxUrl: gifts.explorerTx(found.hash) } : {}) });
+      }
+      return sendJson(response, 202, { network, state: 'waiting_for_ledger', heldUntil: reqRecord.expiresAt, payloadResolved: true });
+    }
     if (created.owner !== account) return sendJson(response, 409, { error: 'grant_wrong_owner' });
     const loaded = await loadNeed(reqRecord.needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });

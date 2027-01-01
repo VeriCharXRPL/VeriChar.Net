@@ -129,6 +129,8 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     supersededAt: r.supersededAt || null,
   });
   const keysFor = (needId) => ({ vendor: clone(keys.get(`${needId}:vendor`) || null), charity: clone(keys.get(`${needId}:charity`) || null) });
+  const keyXamanRequests = new Map();
+  const refundXamanRequests = new Map();
   return {
     bindCharityPortal(store) {
       memorySources.portalStore = store;
@@ -142,6 +144,30 @@ function createMemoryDonorStore({ now = Date.now, linkedConditions = async () =>
     },
     removeUnfundedVendorReleaseKey(needId) {
       keys.delete(needId + ':vendor');
+    },
+    // Xaman sign requests kept across restarts (migration 046).
+    async createReleaseKeyXamanRequest(r) {
+      for (const [id, x] of keyXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) keyXamanRequests.delete(id);
+      keyXamanRequests.set(r.id, { ...clone({ ...r, secretHash: undefined }), secretHash: Buffer.from(r.secretHash), outcome: null, consumedAt: null });
+    },
+    async getReleaseKeyXamanRequest(id) {
+      const x = keyXamanRequests.get(id);
+      return x ? { ...clone({ ...x, secretHash: undefined }), secretHash: Buffer.from(x.secretHash) } : null;
+    },
+    /** Records the first final outcome only; later calls keep the stored one. */
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = now()) {
+      const x = keyXamanRequests.get(id);
+      if (!x || x.outcome) return false;
+      x.outcome = outcome;
+      x.consumedAt = iso(nowMs);
+      return true;
+    },
+    async createRefundXamanRequest(r) {
+      for (const [id, x] of refundXamanRequests) if (x.expiresAtMs <= r.createdAtMs - 24 * 60 * 60 * 1000) refundXamanRequests.delete(id);
+      refundXamanRequests.set(r.id, clone(r));
+    },
+    async getRefundXamanRequest(id) {
+      return clone(refundXamanRequests.get(id) || null);
     },
     async registerReleaseKey(record, nowMs = now()) {
       const portal = memorySources.portalStore;
@@ -340,6 +366,54 @@ function createPgDonorStore({ pool } = {}) {
     return out;
   }
   return {
+
+    // Xaman sign requests kept across restarts (migration 046).
+    async createReleaseKeyXamanRequest(r) {
+      await getPool().query('DELETE FROM release_key_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
+      await getPool().query(
+        `INSERT INTO release_key_xaman_requests (id, need_id, role, statement, message, public_key_jwk, ml_kem_public_key,
+           key_protection, payload_uuid, secret_hash, created_at, expires_at)
+         VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, $11, $12)`,
+        [r.id, r.needId, r.role, JSON.stringify(r.statement), r.message, JSON.stringify(r.jwk), r.mlKemPublicKey || null,
+          r.keyProtection, r.payloadUuid, Buffer.from(r.secretHash), iso(r.createdAtMs), iso(r.expiresAtMs)]
+      );
+    },
+    async getReleaseKeyXamanRequest(id) {
+      const { rows } = await getPool().query('SELECT * FROM release_key_xaman_requests WHERE id = $1', [id]);
+      const x = rows[0];
+      if (!x) return null;
+      return {
+        id: x.id, needId: x.need_id, role: x.role, statement: x.statement, message: x.message, jwk: x.public_key_jwk,
+        mlKemPublicKey: x.ml_kem_public_key || null, keyProtection: x.key_protection,
+        payloadUuid: String(x.payload_uuid).toLowerCase(), secretHash: Buffer.from(x.secret_hash),
+        createdAtMs: new Date(x.created_at).getTime(), expiresAtMs: new Date(x.expires_at).getTime(),
+        outcome: x.outcome || null, consumedAt: iso(x.consumed_at),
+      };
+    },
+    /** Records the first final outcome only; later calls keep the stored one. */
+    async finishReleaseKeyXamanRequest(id, outcome, nowMs = Date.now()) {
+      const { rowCount } = await getPool().query(
+        'UPDATE release_key_xaman_requests SET outcome = $2, consumed_at = $3 WHERE id = $1 AND outcome IS NULL',
+        [id, outcome, iso(nowMs)]
+      );
+      return rowCount === 1;
+    },
+    async createRefundXamanRequest(r) {
+      await getPool().query('DELETE FROM donor_refund_xaman_requests WHERE expires_at < $1', [iso(r.createdAtMs - 24 * 60 * 60 * 1000)]);
+      await getPool().query(
+        'INSERT INTO donor_refund_xaman_requests (id, escrow_id, payload_uuid, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
+        [r.id, r.escrowId, r.payloadUuid, iso(r.createdAtMs), iso(r.expiresAtMs)]
+      );
+    },
+    async getRefundXamanRequest(id) {
+      const { rows } = await getPool().query('SELECT * FROM donor_refund_xaman_requests WHERE id = $1', [id]);
+      const x = rows[0];
+      if (!x) return null;
+      return {
+        id: x.id, escrowId: x.escrow_id, payloadUuid: String(x.payload_uuid).toLowerCase(),
+        createdAtMs: new Date(x.created_at).getTime(), expiresAtMs: new Date(x.expires_at).getTime(),
+      };
+    },
     async registerReleaseKey(record, nowMs = Date.now()) {
       return inTransaction(async (client) => {
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`release_keys:${record.needId}`]);

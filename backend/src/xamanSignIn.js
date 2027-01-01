@@ -326,8 +326,25 @@ function verifySignedTxPayload(payload, {
   if (dispatchedResult && dispatchedResult !== 'tesSUCCESS' && !dispatchedResult.startsWith('ter')) {
     return { state: 'tx_failed', txResult: dispatchedResult, hash: txid };
   }
-  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true };
-  return { hash: txid };
+  const lastLedgerSequence = lastLedgerSequenceFromHex(resp.hex);
+  const deadline = lastLedgerSequence === null ? {} : { lastLedgerSequence };
+  if (!txid) return { state: 'waiting_for_ledger', payloadResolved: true, ...deadline };
+  return { hash: txid, ...deadline };
+}
+
+/**
+ * LastLedgerSequence of the signed transaction Xaman returned (response.hex), or null when the
+ * blob is missing, does not decode, or carries none. After that ledger is validated, a
+ * transaction that is not in a validated ledger can never be included.
+ */
+function lastLedgerSequenceFromHex(hex) {
+  if (typeof hex !== 'string' || hex.length < 2 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  try {
+    const n = xrpl.decode(hex).LastLedgerSequence;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
 }
 
 module.exports = {
@@ -343,4 +360,5 @@ module.exports = {
   verifySignedSignIn,
   verifySignedMemoBlob,
   verifySignedTxPayload,
+  lastLedgerSequenceFromHex,
 };
