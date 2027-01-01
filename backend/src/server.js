@@ -50,6 +50,34 @@ function assertMainnetStartAllowed({ env = process.env, evaluate = evaluateMainn
   return { network, ready: true, enforced: true };
 }
 
+/** Rewrite legacy sealed private data after migrations. An interrupted sweep resumes where it stopped. */
+async function resealAtBoot(databaseUrl, env, log) {
+  if (!env.APPLICATION_DATA_KEY) return;
+  const { Pool } = require('pg');
+  const appData = require('./applicationData');
+  const key = appData.getApplicationDataKey(env.APPLICATION_DATA_KEY);
+  const previousKey = appData.getPreviousApplicationDataKey(env.APPLICATION_DATA_KEY_PREVIOUS || '', key);
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    ssl: env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: true },
+    max: 1,
+    connectionTimeoutMillis: 10000,
+  });
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await require('./resealPrivateData').resealLegacyPrivateData(pool, { key, previousKey, log });
+        return;
+      } catch (error) {
+        if (attempt >= 3) throw error;
+        await new Promise((resolve) => setTimeout(resolve, attempt * 500));
+      }
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
 /**
  * Boot: when DATABASE_URL is set, apply the idempotent SQL migrations first, then listen.
  * Without DATABASE_URL (local dev, tests) nothing touches a database and the server
@@ -77,6 +105,9 @@ async function start({
     log('Database migrations are up to date.');
   } else {
     log('DATABASE_URL is not set; skipping database migrations.');
+  }
+  if (databaseUrl) {
+    await resealAtBoot(databaseUrl, env, log);
   }
 
   // Security headers are always on; the per-IP rate limiter is on unless RATE_LIMIT_DISABLED=true.

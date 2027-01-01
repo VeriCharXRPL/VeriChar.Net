@@ -22,8 +22,7 @@ const TAGS_CHECK_MIGRATION = '046_need_destination_tag_check.sql';
 // Keep the shipped 008 file unchanged. Once 046 has replaced its NOT NULL rule,
 // rerunning 008 must neither restore cleared tags nor restore the old rule.
 function preserveClearedDestinationTags(sql) {
-  const upgraded = "EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'charity_needs'::regclass"
-    + " AND conname = 'charity_needs_destination_tag_required')";
+  const upgraded = "EXISTS (SELECT 1 FROM schema_migrations WHERE filename = '" + TAGS_CHECK_MIGRATION + "')";
   const backfill = '    WHERE destination_tag IS NULL ORDER BY created_at, id';
   const notNull = 'ALTER TABLE charity_needs ALTER COLUMN destination_tag SET NOT NULL;';
   if (!sql.includes(backfill) || !sql.includes(notNull)) {
@@ -35,6 +34,36 @@ function preserveClearedDestinationTags(sql) {
       + ' ORDER BY created_at, id')
     .replace(notNull, () => 'DO $$ BEGIN IF NOT ' + upgraded + ' THEN ' + notNull + ' END IF; END $$;');
 }
+
+// Databases upgraded before the ledger existed are recognized once by the 046 constraint,
+// or by a nullable destination_tag together with a cleared destination tag.
+const INIT_LEDGER = `DO $$
+DECLARE
+  deleted BOOLEAN;
+BEGIN
+  IF to_regclass('schema_migrations') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass('schema_migrations')
+                 AND c.relnamespace = current_schema()::regnamespace) THEN
+    RETURN;
+  END IF;
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    filename   TEXT PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
+  IF to_regclass('charity_needs') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('charity_needs')
+               AND attname = 'destination_tag' AND NOT attisdropped AND NOT attnotnull) THEN
+      EXECUTE 'SELECT EXISTS (SELECT 1 FROM charity_needs WHERE destination_tag IS NULL'
+        || ' AND status = ''withdrawn'' AND item = ''Deleted'' AND description = ''Deleted'')' INTO deleted;
+    END IF;
+    IF COALESCE(deleted, FALSE) OR EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('charity_needs')
+        AND conname = 'charity_needs_destination_tag_required'
+    ) THEN
+      INSERT INTO schema_migrations (filename) VALUES ('046_need_destination_tag_check.sql') ON CONFLICT (filename) DO NOTHING;
+    END IF;
+  END IF;
+END $$`;
 
 /**
  * Apply every migrations/*.sql file in name order. Each file is idempotent
@@ -59,9 +88,11 @@ async function runMigrations({
     ? await db.connect()
     : db;
   let locked = false;
+  let heldError;
   try {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
     locked = true;
+    await client.query(INIT_LEDGER);
     const migrationFiles = (await fs.readdir(migrationsDirectory))
       .filter((file) => file.endsWith('.sql'))
       .sort();
@@ -73,10 +104,15 @@ async function runMigrations({
       await client.query(migration);
       if (migrationFile === '043_pro_confidentiality_acceptances.sql') {
         // Reuse the connection that holds the migration lock: the boot pool may have only one.
-        const held = { query: (...args) => client.query(...args), connect: async () => ({ query: (...args) => client.query(...args), release() {} }) };
+        const heldClient = {
+          query: (...args) => client.query(...args),
+          release(error) { if (error) heldError = error; },
+        };
+        const held = { query: heldClient.query, connect: async () => heldClient, totalCount: 1 };
         await require('./veriproDeletion').scrubOrphanedAcceptances(held);
         await require('./veriproDeletion').purgeExpiredConfidentiality(held);
       }
+      await client.query('INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING', [migrationFile]);
       applied.push(migrationFile);
       log(`Database migration ${migrationFile} applied.`);
     }
@@ -88,6 +124,9 @@ async function runMigrations({
       } catch (error) {
         releaseError = error;
       }
+    }
+    if (!releaseError && heldError) {
+      releaseError = heldError instanceof Error ? heldError : new Error('Database migration cleanup failed to release its lock.');
     }
     // If the unlock failed, destroy the connection so the session (and its lock) ends.
     if (client !== db && typeof client.release === 'function') client.release(releaseError);

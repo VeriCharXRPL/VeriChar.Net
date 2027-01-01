@@ -66,6 +66,8 @@ const PRIVATE_DATA_INFO = 'verichar application private data v1';
 const UNBOUND_PRIVATE_DATA_INFO = 'verichar application private data v1 unbound';
 const UNBOUND_AAD = Buffer.from('verichar application private data unbound v1', 'utf8');
 const SEAL_MAGIC = Buffer.from('VCK', 'ascii');
+// Legacy version 1 and no-header records are not read from this time on.
+const LEGACY_PRIVATE_DATA_UNTIL_MS = Date.parse('2027-03-31T00:00:00Z');
 
 /** HKDF-SHA-256 subkey of APPLICATION_DATA_KEY. Row values and non-row values use different keys. */
 function derivePrivateDataKey(master, bound) {
@@ -188,6 +190,9 @@ function decryptPrivateDataWithKeyInfo(record, key = getApplicationDataKey(), pr
       return { value: JSON.parse(plaintext), usedPrevious: master === previous && master !== key };
     }
     // A legacy record can start with these bytes by chance; try it as legacy below.
+  }
+  if (!(Date.now() < LEGACY_PRIVATE_DATA_UNTIL_MS)) {
+    throw new Error('private_data_legacy_format_expired');
   }
   // Records with a key id header and records written before it (no header) are both read;
   // the current key is tried first, then the previous key.

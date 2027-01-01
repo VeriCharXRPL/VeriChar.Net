@@ -126,7 +126,8 @@ describe('key ids on server-sealed records', () => {
     assert.equal(sealedKey.readKeyHeader(Buffer.from('legacy bytes here')), null);
   });
 
-  it('application data: new records carry the key id; rotation reads current then previous; legacy records still open', () => {
+  it('application data: new records carry the key id; rotation reads current then previous; legacy records still open', (t) => {
+    t.mock.method(Date, 'now', () => Date.parse('2027-03-30T00:00:00Z'));
     const sealed = appData.encryptPrivateData({ note: 'hello' }, B);
     // New records are format version 2: key id of the HKDF subkey, not of the raw key.
     const header = sealedKey.readKeyHeader(sealed.data);

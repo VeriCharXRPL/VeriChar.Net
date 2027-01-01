@@ -73,7 +73,8 @@ describe('sealed application private data', () => {
     assert.throws(() => appData.decryptPrivateData({ ...plain, kind: 'charity' }, KEY_A, null), /private_data_binding_invalid/);
   });
 
-  it('legacy rows still open under the raw key, including after rotation', () => {
+  it('legacy rows still open under the raw key, including after rotation', (t) => {
+    t.mock.method(Date, 'now', () => Date.parse('2027-03-30T00:00:00Z'));
     const legacy = legacyV1Seal(KEY_A, value);
     assert.deepEqual(appData.decryptPrivateData(row(legacy, id1, 'charity'), KEY_A, null), value);
     assert.deepEqual(appData.decryptPrivateDataWithKeyInfo(row(legacy, id1, 'charity'), KEY_B, KEY_A), { value, usedPrevious: true });

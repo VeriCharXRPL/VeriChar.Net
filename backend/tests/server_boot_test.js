@@ -59,12 +59,14 @@ describe('server boot and auto-migration', () => {
     const queries = [];
     let ended = false;
     const locks = [];
-    const pool = { query: async (sql, params) => { (/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql) ? locks : queries).push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
+    const recorded = [];
+    const pool = { query: async (sql, params) => { if (sql.startsWith('INSERT INTO schema_migrations')) { recorded.push(params[0]); return { rows: [] }; } if (sql.startsWith('DO $$') && sql.includes('CREATE TABLE IF NOT EXISTS schema_migrations')) return { rows: [] }; (/^SELECT pg_advisory_(un)?lock\(\$1\)$/.test(sql) ? locks : queries).push(sql); return { rows: sql.includes('pg_try_advisory_lock') ? [{ locked: true }] : [] }; }, end: async () => { ended = true; } };
     const applied = await runMigrations({ pool, log: quiet });
     assert.deepEqual(locks, ['SELECT pg_advisory_lock($1)', 'SELECT pg_advisory_unlock($1)']);
     assert.deepEqual(applied, [...applied].sort());
     assert.ok(applied.includes('001_applications.sql'));
     const cleanup = applied.indexOf('043_pro_confidentiality_acceptances.sql') + 1;
+    assert.deepEqual(recorded, applied);
     assert.equal(queries.length, applied.length + 4);
     assert.match(queries[cleanup + 1], /^SELECT pg_try_advisory_lock/);
     assert.match(queries[cleanup + 3], /^SELECT pg_advisory_unlock/);
