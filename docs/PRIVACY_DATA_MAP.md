@@ -161,7 +161,7 @@ Other requests (and organization records) are handled manually by Brianne Salato
    DELETE FROM applications WHERE id = '<uuid>';
    COMMIT;
    ```
-   Then confirm the record no longer appears in the reviewer list. Note that Render backups may hold the row until they expire, and that public ledger data (section 4) cannot be deleted. Deletion removes your record from our live database, except the VeriPro fingerprint described above. Records tied to a gift, care voucher or escrow keep the wallet address, but not your name, as part of the audit trail.
+   Then confirm the record no longer appears in the reviewer list. Note that Render backups may hold the row until they expire, and that public ledger data (section 4) cannot be deleted. Deletion removes your record from our live database, except the VeriPro fingerprint described above. Records tied to a gift, care voucher or escrow keep the job details and wallet address, but not your account name, as part of the audit trail.
 5. **Respond** within the legal deadline (GDPR: one month; CCPA: 45 days), and record the completion date.
 6. **Correction** follows the same verification and is done by a reviewer update.
 7. **Donors.** VeriChar stores no donor names or contact details, only public XRPL addresses. If a donor asks, remove the address from prepared requests with `UPDATE donor_gift_requests SET donor_account = NULL WHERE donor_account = 'r…' AND status = 'started';`. Linked gifts in `charity_need_escrows` are copies of public ledger data and form each charity's audit trail; whether to keep them is listed for counsel below. The donor can clear their browser's saved address at any time.
