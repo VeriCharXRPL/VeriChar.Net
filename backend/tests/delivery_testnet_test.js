@@ -218,7 +218,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
 
     const check = await call('POST', `/v1/deliveries/escrows/${linked.id}/check`, { body: { txHash: released.hash } });
     assert.equal(check.body.escrow.status, 'released', JSON.stringify(check.body));
-    const view = await call('GET', `/v1/deliveries/needs/${need.id}`);
+    const view = await call('GET', `/v1/deliveries/needs/${need.id}`, { auth: token }); // participant-only view: the need's charity
     assert.equal(view.body.stage, 'released');
     assert.equal(view.body.gifts[0].timeline.at(-1).explorerUrl, `https://testnet.xrpl.org/transactions/${released.hash}`);
   });
@@ -259,7 +259,7 @@ describe('delivery confirmation on live Testnet', { skip: !LIVE && 'set RUN_LIVE
     assert.equal(await balance(client, donor.classicAddress) - donorBefore, BigInt(need.totalDrops), 'donor refunded in full');
     const check = await call('POST', `/v1/deliveries/escrows/${linked.id}/check`, { body: { txHash: hashes.refund_escrow_cancel } });
     assert.equal(check.body.escrow.status, 'refunded', JSON.stringify(check.body));
-    const view = await call('GET', `/v1/deliveries/needs/${need.id}`);
+    const view = await call('GET', `/v1/deliveries/needs/${need.id}`, { auth: token }); // participant-only view: the need's charity
     assert.equal(view.body.gifts[0].timeline.at(-1).key, 'refunded');
   });
 });
