@@ -344,7 +344,8 @@ function suite(label, postgres = false, skip = false) {
       const f = await fixture(t, { postgres });
       const kits = await f.donors.listLinkedKitsForDestination(f.vendor.classicAddress);
       assert.deepEqual(kits, []);
-      const r = await f.call('GET', '/v1/custody/release-queue?vendor=' + f.vendor.classicAddress);
+      const vendorAcct = await f.account('vendor');
+      const r = await f.call('GET', '/v1/custody/release-queue?vendor=' + f.vendor.classicAddress, { account: vendorAcct.token });
       assert.equal(r.status, 200, r.text);
       assert.deepEqual(r.body.gifts, []);
     });

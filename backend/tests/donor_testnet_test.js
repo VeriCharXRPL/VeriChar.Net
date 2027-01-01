@@ -42,6 +42,7 @@ const { fetchValidatedTx } = require('./helpers/testnetLookup');
 const kitLib = require('../src/releaseKit');
 const { keygen, registrationBody, charityHalfBody } = require('../src/oracleKeys');
 const { createReleaseEngine, createHttpApi } = require('../src/releaseEngine');
+const { fullSession } = require('./helpers/accountSession');
 const { readNeedMemo } = require('../src/needMemo');
 const { signStatement } = require('../src/signStatement');
 const { signOwnershipChallenge } = require('../src/walletProof');
@@ -287,7 +288,8 @@ describe('donor side on live Testnet', { skip: !LIVE && 'set RUN_LIVE_TESTNET=1'
     // The vendor's auto-release engine (its own machine, its own wallet and release key)
     // sees the gift ready and releases it: no manual step, VeriChar never sees the fulfillment.
     const vendorBefore = await balance(client, vendor.classicAddress);
-    const engine = createReleaseEngine({ api: createHttpApi(base), client, wallet: vendor, vendorPrivateKeyJwk: parties.vendor.privateKeyJwk, log: () => {} });
+    const vendorSession = (await fullSession(base, 'vendor', vendor, () => Date.now())).token;
+    const engine = createReleaseEngine({ api: createHttpApi(base, undefined, { accountSession: vendorSession }), client, wallet: vendor, vendorPrivateKeyJwk: parties.vendor.privateKeyJwk, log: () => {} });
     const results = await engine.runOnce();
     const released = results.find((r) => r.condition === tx.Condition);
     assert.equal(released?.outcome, 'released', JSON.stringify(results));

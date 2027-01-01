@@ -56,7 +56,7 @@ X-VeriChar-Account-Session: <full enterprise account session>
 - **Enterprise analytics schema & proof bundles (`backend/src/enterpriseAnalytics.js`):**
   - `GET /v1/enterprise/analytics-schema` returns the public, read-only field schema mapping each report line to its on-ledger XRPL verification method (contains zero metrics and zero personal data).
   - `buildProofBundle()` deterministically turns a caller's own list of escrow references into a JSON + CSV bundle (`verichar/enterprise-proof-bundle/v1`) with zero network calls, zero server storage, and strict PII/secret rejection.
-- **Public delivery timeline (`GET /v1/deliveries/needs/{id}`):**
+- **Delivery timeline (`GET /v1/deliveries/needs/{id}`), for the need's participants (assigned vendor, charity, donor); anyone else gets the public summary with no gifts:**
   - Returns the need, linked gifts, and chronological state transitions (`listed`, `funded`, `delivered`, `confirmed` or `disputed`, `released` or `refunded`) with XRPL explorer links and SHA-256 proof fingerprints only (original photos never leave the vendor's device).
 
 ---

@@ -4,7 +4,7 @@
  * Delivery confirmation routes (Testnet). Mounted by api.js before the charity portal.
  *
  * Public (anyone; the vendor proves itself by signing with the escrow Destination key):
- *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline
+ *   GET  /v1/deliveries/needs/:needId              need, its gifts, proofs, and timeline (participants only; others get the public summary)
  *   GET  /v1/deliveries/needs/:needId/candidates   unlinked ledger escrows that fund it exactly
  *   GET  /v1/deliveries/needs/:needId/vendor-account   vendor account settings (RequireDest)
  *   POST /v1/deliveries/needs/:needId/escrows      link a donor escrow { owner, sequence }
@@ -321,18 +321,52 @@ function createDeliveryRoutes({
 
   // ------------------------------------------------------------- public reads
 
-  async function handleNeedRead(response, needId) {
+  /**
+   * Who is asking about a need: 'vendor' (the assigned vendor's full account session),
+   * 'charity' (that charity's portal session, or its charity account session), 'donor'
+   * (a donor account that locked one of the need's gifts), or null for anyone else.
+   */
+  async function needViewer(request, loaded, gifts) {
+    const portal = charityAuth && typeof charityAuth.readSession === 'function' ? await charityAuth.readSession(request) : null;
+    if (portal && portal.application.id === loaded.need.applicationId) return 'charity';
+    const who = accountGate && typeof accountGate.readViewer === 'function' ? await accountGate.readViewer(request) : null;
+    if (!who) return null;
+    if ((who.role === 'vendor' || who.role === 'clinician') && who.address === loaded.need.vendorAddress) return 'vendor';
+    if (who.role === 'charity') {
+      let wallet = null;
+      try { wallet = charityWallet(loaded.charity); } catch { wallet = null; }
+      if (wallet && wallet === who.address) return 'charity';
+    }
+    if (who.role === 'donor' && gifts.some((g) => g.escrow.owner === who.address)) return 'donor';
+    return null;
+  }
+
+  async function handleNeedRead(request, response, needId) {
     const loaded = await loadNeed(needId);
     if (!loaded) return sendJson(response, 404, { error: 'need_not_found' });
     const nowMs = now();
     const gifts = (await giftsFor([loaded.need], nowMs)).get(needId);
+    const viewer = await needViewer(request, loaded, gifts);
+    const bio = loaded.charity.public_bio || loaded.charity.bio || null;
+    let need = publicNeedView(presentNeed(loaded.need, { nowMs }), protectedApplication(loaded.charity), bio, loaded.need);
+    if (!viewer) {
+      // Public callers get the need's public summary only: no gifts, so no donor wallet,
+      // delivery code, escrow condition, proofs, disputes, or release package.
+      const { description, postalCode, ...rest } = need;
+      need = rest;
+    }
+    // The donor sees its gift, but the prepared payout belongs to the vendor and the charity.
+    const views = viewer === 'donor'
+      ? gifts.map((g) => ({ ...g.view, proof: g.view.proof ? (({ releasePackage, ...p }) => p)(g.view.proof) : null }))
+      : gifts.map((g) => g.view);
     return sendJson(response, 200, {
       network: NETWORK,
-      need: publicNeedView(presentNeed(loaded.need, { nowMs }), protectedApplication(loaded.charity), loaded.charity.public_bio || loaded.charity.bio || null, loaded.need),
-      charity: maskCharity({ id: loaded.charity.id, name: loaded.charity.public_name || '' }, loaded.charity.public_bio || loaded.charity.bio || null),
+      viewer,
+      need,
+      charity: maskCharity({ id: loaded.charity.id, name: loaded.charity.public_name || '' }, bio),
       stage: delivery.needDeliveryStage(loaded.need, gifts, nowMs),
-      gifts: gifts.map((g) => g.view),
-      timeline: gifts.length ? null : delivery.giftTimeline({ need: loaded.need, escrow: null, proof: null, nowMs }),
+      gifts: viewer ? views : [],
+      timeline: viewer && gifts.length ? null : delivery.giftTimeline({ need: loaded.need, escrow: null, proof: null, nowMs }),
       labels: LABELS,
     });
   }
@@ -1045,7 +1079,7 @@ function createDeliveryRoutes({
       let m = ROUTES.need.exec(path);
       if (m) {
         if (request.method !== 'GET') return methodNotAllowed(response, 'GET'), true;
-        await handleNeedRead(response, m[1].toLowerCase());
+        await handleNeedRead(request, response, m[1].toLowerCase());
         return true;
       }
       m = ROUTES.candidates.exec(path);

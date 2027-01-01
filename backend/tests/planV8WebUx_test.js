@@ -198,7 +198,7 @@ describe('vendor page (vendor.html): release key, delivery details, payouts', ()
   it('watches the release queue and opens a ready payout only on this device', () => {
     assert.match(html, /<section id="releaseView"/);
     assert.match(script, /'\/v1\/custody\/release-queue\?vendor=' \+ encodeURIComponent\(addr\)/);
-    assert.match(script, /setInterval\(\(\) => \{ if \(!document\.hidden\) loadQueue\(\); \}, 30000\)/);
+    assert.match(script, /setInterval\(\(\) => \{ if \(!document\.hidden\) \{ loadQueue\(\); recheckNeed\(\); \} \}, 30000\)/);
     assert.match(script, /Kit\.vendorDevice\.unlock\(\)/);
     assert.match(script, /Kit\.recoverFulfillmentAsVendor\(/);
     assert.doesNotMatch(script, /api\([^)]*Fulfillment/, 'the payout secret is never sent to VeriChar');

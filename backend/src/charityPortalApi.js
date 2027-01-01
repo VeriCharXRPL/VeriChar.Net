@@ -384,6 +384,22 @@ function createCharityPortalRoutes({
     return { token, session, application, privateData, nowMs };
   }
 
+  /** The charity portal session on this request (cookie or bearer), or null. Never answers. */
+  async function readSession(request) {
+    const ext = extractSessionToken(request, { production, corsOrigins });
+    if (ext.csrfFailed || !ext.token) return null;
+    const nowMs = now();
+    const session = await portalStore.getSession(hashSessionToken(ext.token), nowMs);
+    if (!session) return null;
+    const application = resolveCharity
+      ? await resolveCharity(session.applicationId)
+      : await applicationStore.getForReview(session.applicationId);
+    if (!application || application.kind !== 'charity' || application.status !== 'verified') return null;
+    const privateData = openPrivate(application, keys().dataKey);
+    if (toClassicAddress(privateData.xrplAccount) !== session.address) return null;
+    return { session, application };
+  }
+
   function requireVerified(ctx, response, { allowFlagged = false } = {}) {
     if (ctx.application.status !== 'verified') {
       sendJson(response, 403, { error: 'charity_not_verified', status: ctx.application.status });
@@ -1043,6 +1059,7 @@ function createCharityPortalRoutes({
   }
   // Shared with deliveryApi.js so delivery routes use the same session and status rules.
   handleCharityPortal.requireSession = requireSession;
+  handleCharityPortal.readSession = readSession;
   handleCharityPortal.requireVerified = requireVerified;
   return handleCharityPortal;
 }

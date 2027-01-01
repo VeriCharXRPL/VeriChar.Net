@@ -652,7 +652,7 @@ function createApiServer({
     vendorTrust,
     vendorPortalUrl: siblingPortalUrl(portalUrl, 'vendor'),
     charityPortalUrl: portalUrl,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp },
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, consumeStepUp: handleAccount.consumeStepUp, readViewer: handleAccount.readViewer },
     vendorStore,
     pushNotifier,
   });
@@ -670,7 +670,7 @@ function createApiServer({
     donorPortalUrl: siblingPortalUrl(portalUrl, 'donate'),
     charityAuth: handleCharityPortal,
     screeningGate,
-    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount },
+    accountGate: { enforced: accountSecurityEnforced, requireFullSession: handleAccount.requireFullSession, requireDonorRecordsSession: handleAccount.requireDonorRecordsSession, signedAccount: handleAccount.signedAccount, readViewer: handleAccount.readViewer },
     giftSecretKey: Buffer.isBuffer(accountDataKey) ? accountDataKey : null,
   });
   const handleEnterpriseGrants = createEnterpriseGrantRoutes({

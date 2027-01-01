@@ -42,7 +42,7 @@ describe('delivery transitions enqueue generic-text-only pushes (real routes, me
   const charity = xrpl.Wallet.generate();
   const escrows = new Map(); // owner:sequence -> ledger facts
   const outcomes = new Map(); // owner:sequence -> outcome
-  let server; let base; let portalToken; let pushStore; let seq = 10;
+  let server; let base; let portalToken; let vendorAccountToken = null; let pushStore; let seq = 10;
   const secrets = [];
 
   const ledger = {
@@ -141,6 +141,7 @@ describe('delivery transitions enqueue generic-text-only pushes (real routes, me
     // One phone per side, registered with a full account session of the same wallet (the companion app's path).
     for (const [role, wallet, device] of [['vendor', vendor, { platform: 'ios', provider: 'apns', pushToken: APNS }], ['charity', charity, { platform: 'android', provider: 'fcm', pushToken: FCM }]]) {
       const s = await fullSession(base, role, wallet, () => Date.now());
+      if (role === 'vendor') vendorAccountToken = s.token;
       const reg = await call('POST', '/v1/mobile/devices', { auth: s.token, body: { deviceInstallId: randomUUID(), appVersion: '0.1.0', ...device } });
       assert.equal(reg.status, 201, JSON.stringify(reg.body));
     }
@@ -201,7 +202,7 @@ describe('delivery transitions enqueue generic-text-only pushes (real routes, me
     await drain();
     const usdValues = (body) => { const out = []; JSON.stringify(body, (k, v) => { if (keys.includes(k)) out.push(v); return v; }); return out; };
     const charityList = await call('GET', '/v1/charity/deliveries', { auth: portalToken });
-    const queue = await call('GET', '/v1/custody/release-queue?vendor=' + vendor.classicAddress);
+    const queue = await call('GET', '/v1/custody/release-queue?vendor=' + vendor.classicAddress, { auth: vendorAccountToken });
     for (const r of [charityList, queue]) assert.equal(r.status, 200, JSON.stringify(r.body));
     // Only amountUsd is ever emitted, and only as the stored value or null.
     for (const v of [...usdValues(charityList.body), ...usdValues(queue.body)]) assert.ok(v === null || v === '250.00', 'unexpected dollar value ' + v);

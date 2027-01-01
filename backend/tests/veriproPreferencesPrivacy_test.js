@@ -153,8 +153,8 @@ for (const [mode, pgUrl] of modes) {
           else assert.equal(row.description, expected, route);
         }
         const detail = ok(await c.call('GET', '/v1/deliveries/needs/' + id, who)).need;
-        if (expected === null) assert.equal(Object.hasOwn(detail, 'description'), false);
-        else assert.equal(detail.description, expected);
+        // The delivery view gives the description only to the need's participants.
+        assert.equal(Object.hasOwn(detail, 'description'), false);
       };
       for (const who of [null, pro]) await check(who, secret.id, null);
       await check(null, visible.id, 'Public description that donors can read');

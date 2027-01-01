@@ -2323,6 +2323,23 @@ function createAccountSecurityRoutes({
     }
     return null;
   };
+  // Who is asking, without answering: { role, address } of a signed-in, unlocked account
+  // (donor: the donor linking rule), or null. Same token sources as signedAccount.
+  handleAccount.readViewer = async (request) => {
+    const candidates = [];
+    if (request.headers['x-verichar-account-session']) candidates.push(extractToken(request, 'x-verichar-account-session'));
+    candidates.push(extractToken(request, 'authorization'));
+    const cookie = readSessionCookie(request);
+    if (cookie && cookieCsrfAllowed(request)) candidates.push({ token: cookie, viaCookie: true, csrfFailed: false });
+    for (const ext of candidates) {
+      if (!ext || ext.csrfFailed || !ext.token) continue;
+      const ctx = await loadSession(ext.token, request, { viaCookie: Boolean(ext.viaCookie) });
+      if (!ctx || ctx.authError || typeof ctx.account.address !== 'string' || !ctx.account.address) continue;
+      const unlocked = ctx.account.role === 'donor' ? donorLinkSessionOk(ctx) : Boolean(ctx.session.passcodeOk && ctx.session.secondFactorOk);
+      if (unlocked) return { role: ctx.account.role, address: ctx.account.address };
+    }
+    return null;
+  };
   // Explicit vcas_ token only (charity portal bridge); never reads cookies.
   handleAccount.loadAccountSession = async (token, request = null) => {
     if (typeof token !== 'string' || !/^vcas_[0-9a-f]{64}$/.test(token)) return null;

@@ -73,7 +73,8 @@ for (const [mode, pgUrl] of modes) {
           const read = async (n) => route.endsWith('/')
             ? ok(await c.call('GET', route + n.id, who)).need
             : ok(await c.call('GET', route, who)).needs.find((row) => row.id === n.id);
-          assert.equal((await read(visible)).description, 'Public description for everyone', route);
+          if (route.endsWith('/') && who !== charity) assert.equal(Object.hasOwn(await read(visible), 'description'), false, route);
+          else assert.equal((await read(visible)).description, 'Public description for everyone', route);
           const protectedView = await read(secret);
           assert.equal(Object.hasOwn(protectedView, 'description'), false, route);
           assert.equal(JSON.stringify(protectedView).includes('Private shelter description'), false, route);
